@@ -42,7 +42,6 @@ RUN apk add --no-cache \
         pcntl \
         bcmath \
         intl \
-        opcache \
     && rm -rf /var/cache/apk/*
 
 COPY docker/php.ini /usr/local/etc/php/conf.d/99-wedmoments.ini
