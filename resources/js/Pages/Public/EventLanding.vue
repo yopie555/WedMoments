@@ -1071,7 +1071,7 @@ onBeforeUnmount(() => {
         </main>
 
         <footer class="py-5 text-center text-xs text-stone-500">
-            Powered by WedMoments — Every Moment Deserves to Be Remembered.
+            WedMoments — Every Moment Deserves to Be Remembered · Powered by <span class="font-semibold text-stone-700">YTCode</span>
         </footer>
     </div>
 </template>

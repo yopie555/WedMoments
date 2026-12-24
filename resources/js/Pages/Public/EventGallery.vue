@@ -302,5 +302,9 @@ onBeforeUnmount(() => {
                 <p v-if="activePhoto.caption" class="px-4 py-3 text-sm text-stone-700">{{ activePhoto.caption }}</p>
             </div>
         </dialog>
+
+        <footer class="py-6 text-center text-xs text-stone-500">
+            WedMoments — Every Moment Deserves to Be Remembered · Powered by <span class="font-semibold text-stone-700">YTCode</span>
+        </footer>
     </div>
 </template>
