@@ -49,12 +49,57 @@ let mediaStream = null;
 
 const pendingFile = ref(null);
 const previewUrl = ref('');
+const previewNaturalSize = ref({ w: 0, h: 0 });
+const cropBoxRef = ref(null);
+const cropMode = ref('cover');
+const cropZoom = ref(1);
+const cropOffsetX = ref(0);
+const cropOffsetY = ref(0);
+const isDraggingCrop = ref(false);
+let dragStart = { x: 0, y: 0, offsetX: 0, offsetY: 0 };
+
 const pendingIdempotencyKey = ref('');
 const caption = ref('');
 const uploading = ref(false);
 const uploadProgress = ref(0);
 const uploadError = ref('');
 const uploadSuccess = ref('');
+
+const cropLayout = computed(() => {
+    if (!selectedTemplate.value || !previewNaturalSize.value.w || !previewNaturalSize.value.h) {
+        return null;
+    }
+
+    const nw = previewNaturalSize.value.w;
+    const nh = previewNaturalSize.value.h;
+    const baseScale = cropMode.value === 'contain'
+        ? Math.min(1 / nw, 1 / nh)
+        : Math.max(1 / nw, 1 / nh);
+    const scale = baseScale * cropZoom.value;
+    const wFrac = nw * scale;
+    const hFrac = nh * scale;
+    const slackX = Math.max(0, (wFrac - 1) / 2);
+    const slackY = Math.max(0, (hFrac - 1) / 2);
+    const leftFrac = (1 - wFrac) / 2 + cropOffsetX.value * slackX;
+    const topFrac = (1 - hFrac) / 2 + cropOffsetY.value * slackY;
+
+    return { wFrac, hFrac, slackX, slackY, leftFrac, topFrac };
+});
+
+const stagedPhotoStyle = computed(() => {
+    if (!cropLayout.value) {
+        return {};
+    }
+
+    return {
+        position: 'absolute',
+        maxWidth: 'none',
+        width: `${cropLayout.value.wFrac * 100}%`,
+        height: `${cropLayout.value.hFrac * 100}%`,
+        left: `${cropLayout.value.leftFrac * 100}%`,
+        top: `${cropLayout.value.topFrac * 100}%`,
+    };
+});
 
 const quotaPercent = computed(() => {
     if (!activeSession.value || !activeSession.value.photo_limit) {
@@ -213,12 +258,70 @@ function stageFile(file) {
     uploadSuccess.value = '';
 }
 
+function resetCrop(mode = 'cover') {
+    cropMode.value = mode;
+    cropZoom.value = 1;
+    cropOffsetX.value = 0;
+    cropOffsetY.value = 0;
+}
+
+function onPreviewLoaded(e) {
+    const img = e.target;
+    if (img?.naturalWidth && img?.naturalHeight) {
+        previewNaturalSize.value = { w: img.naturalWidth, h: img.naturalHeight };
+    }
+}
+
+function onCropPointerDown(e) {
+    if (!selectedTemplate.value || !cropLayout.value) {
+        return;
+    }
+    if (cropLayout.value.slackX <= 0 && cropLayout.value.slackY <= 0) {
+        return;
+    }
+    isDraggingCrop.value = true;
+    dragStart = {
+        x: e.clientX,
+        y: e.clientY,
+        offsetX: cropOffsetX.value,
+        offsetY: cropOffsetY.value,
+    };
+    e.currentTarget?.setPointerCapture?.(e.pointerId);
+}
+
+function onCropPointerMove(e) {
+    if (!isDraggingCrop.value || !cropBoxRef.value || !cropLayout.value) {
+        return;
+    }
+    const boxSize = cropBoxRef.value.clientWidth || 1;
+    const dxFrac = (e.clientX - dragStart.x) / boxSize;
+    const dyFrac = (e.clientY - dragStart.y) / boxSize;
+
+    if (cropLayout.value.slackX > 0) {
+        cropOffsetX.value = Math.max(-1, Math.min(1, dragStart.offsetX + dxFrac / cropLayout.value.slackX));
+    }
+    if (cropLayout.value.slackY > 0) {
+        cropOffsetY.value = Math.max(-1, Math.min(1, dragStart.offsetY + dyFrac / cropLayout.value.slackY));
+    }
+}
+
+function onCropPointerEnd(e) {
+    isDraggingCrop.value = false;
+    try {
+        e.currentTarget?.releasePointerCapture?.(e.pointerId);
+    } catch {
+        // ignore
+    }
+}
+
 function clearPreview() {
     if (previewUrl.value) {
         URL.revokeObjectURL(previewUrl.value);
     }
     pendingFile.value = null;
     previewUrl.value = '';
+    previewNaturalSize.value = { w: 0, h: 0 };
+    resetCrop('cover');
     pendingIdempotencyKey.value = '';
     caption.value = '';
     uploadProgress.value = 0;
@@ -247,6 +350,10 @@ function uploadPhoto() {
     body.append('idempotency_key', pendingIdempotencyKey.value);
     if (selectedTemplateId.value) {
         body.append('template_id', String(selectedTemplateId.value));
+        body.append('crop_mode', cropMode.value);
+        body.append('crop_zoom', String(cropZoom.value));
+        body.append('crop_offset_x', String(cropOffsetX.value));
+        body.append('crop_offset_y', String(cropOffsetY.value));
     }
     if (caption.value.trim()) {
         body.append('caption', caption.value.trim());
@@ -667,20 +774,85 @@ onBeforeUnmount(() => {
                         <!-- Staged Photo Preview & Upload -->
                         <div v-if="previewUrl" class="rounded-2xl border border-stone-200 bg-stone-50 p-4 space-y-3">
                             <div
-                                class="relative mx-auto overflow-hidden rounded-xl bg-stone-900"
-                                :class="selectedTemplate ? 'aspect-square max-w-sm' : ''"
+                                ref="cropBoxRef"
+                                class="relative mx-auto overflow-hidden rounded-xl bg-stone-900 select-none"
+                                :class="selectedTemplate ? 'aspect-square max-w-sm touch-none cursor-grab active:cursor-grabbing' : ''"
+                                @pointerdown="onCropPointerDown"
+                                @pointermove="onCropPointerMove"
+                                @pointerup="onCropPointerEnd"
+                                @pointercancel="onCropPointerEnd"
                             >
+                                <img
+                                    v-if="selectedTemplate && cropMode === 'contain'"
+                                    :src="previewUrl"
+                                    alt=""
+                                    aria-hidden="true"
+                                    class="pointer-events-none absolute inset-0 h-full w-full scale-110 object-cover blur-lg brightness-75"
+                                >
                                 <img
                                     :src="previewUrl"
                                     alt="Selected photo preview"
-                                    :class="selectedTemplate ? 'h-full w-full object-cover' : 'max-h-80 w-full object-contain'"
+                                    draggable="false"
+                                    @load="onPreviewLoaded"
+                                    :style="selectedTemplate ? stagedPhotoStyle : {}"
+                                    :class="selectedTemplate ? 'pointer-events-none' : 'max-h-80 w-full object-contain'"
                                 >
                                 <img
                                     v-if="selectedTemplate"
                                     :src="selectedTemplate.overlay_url"
                                     :alt="`${selectedTemplate.name} frame overlay`"
+                                    draggable="false"
                                     class="pointer-events-none absolute inset-0 h-full w-full object-fill"
                                 >
+                            </div>
+
+                            <!-- Interactive Frame Adjuster (Pan / Zoom / Fit vs Fill) -->
+                            <div v-if="selectedTemplate" class="rounded-xl border border-stone-200 bg-white p-3 space-y-2.5">
+                                <div class="flex flex-wrap items-center justify-between gap-2">
+                                    <span class="text-xs font-medium text-stone-600">
+                                        Drag photo to position inside frame
+                                    </span>
+                                    <div class="inline-flex rounded-lg border border-stone-200 bg-stone-50 p-0.5">
+                                        <button
+                                            type="button"
+                                            @click="resetCrop('cover')"
+                                            class="rounded-md px-2.5 py-1 text-xs font-semibold transition"
+                                            :class="cropMode === 'cover' ? 'bg-white text-stone-900 shadow-xs' : 'text-stone-600'"
+                                        >
+                                            Fill Frame
+                                        </button>
+                                        <button
+                                            type="button"
+                                            @click="resetCrop('contain')"
+                                            class="rounded-md px-2.5 py-1 text-xs font-semibold transition"
+                                            :class="cropMode === 'contain' ? 'bg-white text-stone-900 shadow-xs' : 'text-stone-600'"
+                                        >
+                                            Fit Full Photo
+                                        </button>
+                                    </div>
+                                </div>
+
+                                <div class="flex items-center gap-3">
+                                    <label for="crop-zoom-slider" class="text-xs font-medium text-stone-700 shrink-0">
+                                        Zoom {{ cropZoom.toFixed(1) }}×
+                                    </label>
+                                    <input
+                                        id="crop-zoom-slider"
+                                        v-model.number="cropZoom"
+                                        type="range"
+                                        min="1"
+                                        max="3"
+                                        step="0.05"
+                                        class="w-full accent-amber-700"
+                                    >
+                                    <button
+                                        type="button"
+                                        @click="resetCrop(cropMode)"
+                                        class="shrink-0 rounded-lg border border-stone-300 px-2.5 py-1 text-xs font-semibold text-stone-700 hover:bg-stone-100"
+                                    >
+                                        Reset
+                                    </button>
+                                </div>
                             </div>
 
                             <div v-if="templates.length">

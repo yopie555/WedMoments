@@ -119,11 +119,12 @@ class ImageProcessingService
     }
 
     /**
-     * Composite a transparent PNG twibbon overlay over the guest photo without distorting the frame's aspect ratio.
+     * Composite a transparent PNG twibbon overlay over the guest photo with optional user pan/zoom/fit alignment.
      *
+     * @param  array{crop_mode?: string, zoom?: float, offset_x?: float, offset_y?: float}  $frameCrop
      * @return array{bytes: string, width: int, height: int, mime_type: string, extension: string}
      */
-    public function applyFrameOverlay(string $photoBytes, string $overlayPngBytes): array
+    public function applyFrameOverlay(string $photoBytes, string $overlayPngBytes, array $frameCrop = []): array
     {
         $base = $this->decodeAndOrient($photoBytes);
         $overlay = $this->manager->decodeBinary($overlayPngBytes);
@@ -132,24 +133,57 @@ class ImageProcessingService
         $overlayHeight = max(1, $overlay->height());
 
         $maxEdge = 1440;
-        $scale = min(1.0, $maxEdge / max($overlayWidth, $overlayHeight));
-        $targetWidth = max(1, (int) round($overlayWidth * $scale));
-        $targetHeight = max(1, (int) round($overlayHeight * $scale));
+        $scaleLimit = min(1.0, $maxEdge / max($overlayWidth, $overlayHeight));
+        $targetWidth = max(1, (int) round($overlayWidth * $scaleLimit));
+        $targetHeight = max(1, (int) round($overlayHeight * $scaleLimit));
 
-        $base->cover($targetWidth, $targetHeight);
+        $cropMode = ($frameCrop['crop_mode'] ?? 'cover') === 'contain' ? 'contain' : 'cover';
+        $zoom = max(1.0, min(3.0, (float) ($frameCrop['zoom'] ?? 1.0)));
+        $offsetX = max(-1.0, min(1.0, (float) ($frameCrop['offset_x'] ?? 0.0)));
+        $offsetY = max(-1.0, min(1.0, (float) ($frameCrop['offset_y'] ?? 0.0)));
+
+        $srcWidth = max(1, $base->width());
+        $srcHeight = max(1, $base->height());
+
+        $baseScale = $cropMode === 'contain'
+            ? min($targetWidth / $srcWidth, $targetHeight / $srcHeight)
+            : max($targetWidth / $srcWidth, $targetHeight / $srcHeight);
+
+        $appliedScale = $baseScale * $zoom;
+        $scaledWidth = max(1, (int) round($srcWidth * $appliedScale));
+        $scaledHeight = max(1, (int) round($srcHeight * $appliedScale));
+
+        $slackX = max(0.0, ($scaledWidth - $targetWidth) / 2);
+        $slackY = max(0.0, ($scaledHeight - $targetHeight) / 2);
+
+        $posX = (int) round(($targetWidth - $scaledWidth) / 2 + ($offsetX * $slackX));
+        $posY = (int) round(($targetHeight - $scaledHeight) / 2 + ($offsetY * $slackY));
+
+        $canvas = $this->manager->createImage($targetWidth, $targetHeight);
+
+        if ($scaledWidth < $targetWidth || $scaledHeight < $targetHeight) {
+            $backdrop = $this->decodeAndOrient($photoBytes)
+                ->cover($targetWidth, $targetHeight)
+                ->blur(18)
+                ->brightness(-30);
+            $canvas->insert($backdrop, 0, 0, Alignment::TOP_LEFT);
+        }
+
+        $base->resize(width: $scaledWidth, height: $scaledHeight);
+        $canvas->insert($base, $posX, $posY, Alignment::TOP_LEFT);
 
         if ($overlayWidth !== $targetWidth || $overlayHeight !== $targetHeight) {
             $overlay->resize(width: $targetWidth, height: $targetHeight);
         }
 
-        $base->insert($overlay, 0, 0, Alignment::TOP_LEFT);
+        $canvas->insert($overlay, 0, 0, Alignment::TOP_LEFT);
 
-        $encoded = $base->encodeUsingFormat(Format::JPEG, quality: 90);
+        $encoded = $canvas->encodeUsingFormat(Format::JPEG, quality: 90);
 
         return [
             'bytes' => (string) $encoded,
-            'width' => $base->width(),
-            'height' => $base->height(),
+            'width' => $canvas->width(),
+            'height' => $canvas->height(),
             'mime_type' => 'image/jpeg',
             'extension' => 'jpg',
         ];

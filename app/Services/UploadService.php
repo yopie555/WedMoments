@@ -35,6 +35,7 @@ class UploadService
     /**
      * Upload a guest photo with atomic quota locking, idempotency, and rollback cleanup.
      *
+     * @param  array{crop_mode?: string, zoom?: float, offset_x?: float, offset_y?: float}  $frameCrop
      * @return array{photo: Photo, session: GuestSession, duplicate: bool}
      */
     public function uploadForSession(
@@ -44,6 +45,7 @@ class UploadService
         string $idempotencyKey,
         ?int $templateId = null,
         ?string $caption = null,
+        array $frameCrop = [],
     ): array {
         $event->loadMissing('setting');
 
@@ -149,6 +151,7 @@ class UploadService
                 $meta,
                 $resolvedTemplate,
                 $caption,
+                $frameCrop,
                 &$createdObjects,
             ): array {
                 /** @var GuestSession $lockedSession */
@@ -223,7 +226,7 @@ class UploadService
 
                 if ($resolvedTemplate !== null && $resolvedTemplate->overlayObject !== null) {
                     $overlayBytes = $this->storage->getBytes($resolvedTemplate->overlayObject);
-                    $framed = $this->images->applyFrameOverlay($bytes, $overlayBytes);
+                    $framed = $this->images->applyFrameOverlay($bytes, $overlayBytes, $frameCrop);
 
                     $framedKey = $this->storage->buildPhotoObjectKey(
                         event: $event,

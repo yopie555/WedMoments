@@ -21,6 +21,10 @@ class GuestUploadRequest extends FormRequest
             'idempotency_key' => ['required', 'string', 'max:128'],
             'template_id' => ['nullable', 'integer'],
             'caption' => ['nullable', 'string', 'max:280'],
+            'crop_mode' => ['nullable', 'in:cover,contain'],
+            'crop_zoom' => ['nullable', 'numeric', 'min:1', 'max:3'],
+            'crop_offset_x' => ['nullable', 'numeric', 'min:-1', 'max:1'],
+            'crop_offset_y' => ['nullable', 'numeric', 'min:-1', 'max:1'],
         ];
     }
 }

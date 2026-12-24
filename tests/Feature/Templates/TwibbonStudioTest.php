@@ -131,4 +131,47 @@ class TwibbonStudioTest extends TestCase
 
         $this->assertTrue($event->setting->fresh()->require_frame);
     }
+
+    public function test_gallery_upload_accepts_contain_and_pan_zoom_crop_parameters(): void
+    {
+        Storage::fake('local');
+
+        $owner = User::factory()->create();
+        $tenant = app(TenantProvisioningService::class)->createForOwner($owner, 'Crop Studio');
+        $event = app(EventService::class)->create($tenant, $owner, [
+            'title' => 'Crop Event',
+            'slug' => 'crop-event',
+            'status' => EventStatus::Active->value,
+        ]);
+
+        $this->actingAs($owner)->post("/events/{$event->getKey()}/templates", [
+            'name' => 'Square Frame',
+            'is_published' => true,
+            'is_default' => true,
+        ])->assertRedirect();
+
+        $template = $event->templates()->firstOrFail();
+
+        $start = $this->postJson("/e/{$event->slug}/sessions", [
+            'guest_name' => 'Tari',
+            'consent' => true,
+        ])->assertCreated();
+        $token = $start->getCookie(app(GuestSessionService::class)->cookieNameForEvent($event))->getValue();
+
+        $upload = $this->withHeader('X-Guest-Session-Token', $token)
+            ->postJson("/e/{$event->slug}/uploads", [
+                'photo' => UploadedFile::fake()->image('portrait.jpg', 900, 1600),
+                'idempotency_key' => 'contain-zoom-1',
+                'template_id' => $template->getKey(),
+                'crop_mode' => 'contain',
+                'crop_zoom' => 1.4,
+                'crop_offset_x' => 0.25,
+                'crop_offset_y' => -0.5,
+            ])
+            ->assertCreated();
+
+        $photo = $event->photos()->with('framedObject')->findOrFail($upload->json('photo.id'));
+        $this->assertSame(1080, $photo->framedObject->width);
+        $this->assertSame(1080, $photo->framedObject->height);
+    }
 }
