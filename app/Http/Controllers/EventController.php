@@ -16,6 +16,7 @@ use Illuminate\Http\Request;
 use Illuminate\Http\Response as HttpResponse;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\Validation\Rule;
+use Illuminate\Validation\ValidationException;
 use Inertia\Inertia;
 use Inertia\Response;
 
@@ -68,8 +69,10 @@ class EventController extends Controller
         Gate::authorize('create', [Event::class, $tenant]);
 
         $defaultLimit = $tenant->activeSubscription?->default_photo_limit_per_session ?? 10;
+        $eventCredits = (int) $tenant->event_credits;
 
         return Inertia::render('Events/Create', [
+            'eventCredits' => $eventCredits,
             'defaults' => [
                 'timezone' => $tenant->default_timezone ?? 'Asia/Jakarta',
                 'photo_limit_per_session' => $defaultLimit,
@@ -82,7 +85,7 @@ class EventController extends Controller
                 'moderation_mode' => ModerationMode::AutoPublish->value,
                 'require_frame' => false,
                 'require_consent' => true,
-                'status' => EventStatus::Active->value,
+                'status' => $eventCredits > 0 ? EventStatus::Active->value : EventStatus::Draft->value,
             ],
             'options' => $this->formOptions(),
         ]);
@@ -214,12 +217,18 @@ class EventController extends Controller
             'status' => ['required', Rule::enum(EventStatus::class)],
         ]);
 
-        $this->events->transitionStatus(
-            event: $event,
-            actor: $request->user(),
-            status: EventStatus::from($validated['status']),
-            ipAddress: $request->ip(),
-        );
+        try {
+            $this->events->transitionStatus(
+                event: $event,
+                actor: $request->user(),
+                status: EventStatus::from($validated['status']),
+                ipAddress: $request->ip(),
+            );
+        } catch (ValidationException $exception) {
+            $message = collect($exception->errors())->flatten()->first() ?? 'Unable to change event status.';
+
+            return back()->withErrors($exception->errors())->with('error', $message);
+        }
 
         return back()->with('status', 'Event status updated.');
     }

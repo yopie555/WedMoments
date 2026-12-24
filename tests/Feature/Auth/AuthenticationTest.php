@@ -53,6 +53,7 @@ class AuthenticationTest extends TestCase
             'workspace_name' => 'Siti Moments Studio',
             'email' => 'siti@example.com',
             'plan_code' => PlanCode::Business,
+            'initial_event_credits' => 3,
             'created_by' => $admin->getKey(),
             'expires_at' => now()->addDays(7),
         ]);
@@ -93,6 +94,7 @@ class AuthenticationTest extends TestCase
 
         $this->assertSame('Siti Moments Studio', $tenant->name);
         $this->assertSame('Asia/Jakarta', $tenant->default_timezone);
+        $this->assertSame(3, $tenant->event_credits);
         $this->assertTrue($user->belongsToTenant($tenant, TenantRole::TenantAdmin));
         $this->assertSame(PlanCode::Business, $tenant->activeSubscription?->plan_code);
         $this->assertSame(10, $tenant->activeSubscription?->default_photo_limit_per_session);

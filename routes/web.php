@@ -109,6 +109,7 @@ Route::middleware('auth')->group(function () {
     Route::middleware('super.admin')->prefix('admin')->name('admin.')->group(function () {
         Route::get('/tenants', TenantDirectoryController::class)->name('tenants.index');
         Route::post('/tenants', [TenantDirectoryController::class, 'provisionPartner'])->name('tenants.store');
+        Route::post('/tenants/{tenant}/credits', [TenantDirectoryController::class, 'topUpCredits'])->name('tenants.credits');
         Route::patch('/tenants/{tenant}/status', [TenantDirectoryController::class, 'updateStatus'])->name('tenants.status');
         Route::patch('/tenants/{tenant}/plan', [TenantDirectoryController::class, 'updatePlan'])->name('tenants.plan');
         Route::post('/invitations', [TenantDirectoryController::class, 'createInvitation'])->name('invitations.store');

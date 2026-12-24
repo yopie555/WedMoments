@@ -25,6 +25,7 @@ use Illuminate\Database\Eloquent\SoftDeletes;
     'ends_at',
     'timezone',
     'status',
+    'credit_consumed_at',
     'branding',
 ])]
 class Event extends Model
@@ -42,6 +43,7 @@ class Event extends Model
             'starts_at' => 'datetime',
             'ends_at' => 'datetime',
             'status' => EventStatus::class,
+            'credit_consumed_at' => 'datetime',
             'branding' => 'array',
         ];
     }

@@ -18,20 +18,52 @@ class PlanAndAdminTest extends TestCase
 {
     use RefreshDatabase;
 
-    public function test_owner_can_upgrade_plan_and_unlock_higher_event_limits(): void
+    public function test_billing_plan_changes_require_super_admin_and_owner_can_top_up_event_credits(): void
     {
         $owner = User::factory()->create();
-        $tenant = app(TenantProvisioningService::class)->createForOwner($owner, 'Growth Studio', PlanCode::Starter);
+        $tenant = app(TenantProvisioningService::class)->createForOwner($owner, 'Growth Studio', PlanCode::Starter, initialCredits: 0);
+        $admin = User::factory()->superAdmin()->create();
 
-        $this->actingAs($owner)->post('/events', ['title' => 'Event 1', 'timezone' => 'Asia/Jakarta'])->assertRedirect();
-        $this->actingAs($owner)->post('/events', ['title' => 'Event 2', 'timezone' => 'Asia/Jakarta'])->assertSessionHasErrors('title');
-
+        // WO owner cannot self-upgrade for free
         $this->actingAs($owner)
+            ->post("/tenants/{$tenant->getKey()}/billing/plan", ['plan_code' => PlanCode::Enterprise->value])
+            ->assertForbidden();
+
+        // WO owner cannot activate an event with 0 credits
+        $this->actingAs($owner)->post('/events', [
+            'title' => 'Blocked Event',
+            'timezone' => 'Asia/Jakarta',
+            'status' => EventStatus::Active->value,
+        ])->assertSessionHasErrors('status');
+
+        // Non-super-admin cannot grant credits
+        $this->actingAs($owner)
+            ->post("/admin/tenants/{$tenant->getKey()}/credits", ['delta' => 5])
+            ->assertForbidden();
+
+        // Super admin grants +2 paid event credits and upgrades tier
+        $this->actingAs($admin)
+            ->post("/admin/tenants/{$tenant->getKey()}/credits", [
+                'delta' => 2,
+                'amount_idr' => 500000,
+                'note' => 'Transfer BCA 2 Event',
+            ])
+            ->assertRedirect();
+
+        $this->assertSame(2, $tenant->fresh()->event_credits);
+
+        $this->actingAs($admin)
             ->post("/tenants/{$tenant->getKey()}/billing/plan", ['plan_code' => PlanCode::Business->value])
             ->assertRedirect();
 
-        $this->actingAs($owner)->post('/events', ['title' => 'Event 2', 'timezone' => 'Asia/Jakarta'])->assertRedirect();
-        $this->assertSame(2, $tenant->events()->count());
+        $this->assertSame(PlanCode::Business, $tenant->fresh()->activeSubscription?->plan_code);
+
+        // Now WO can activate 2 events and 3rd fails
+        $this->actingAs($owner)->post('/events', ['title' => 'Event 1', 'timezone' => 'Asia/Jakarta', 'status' => EventStatus::Active->value])->assertRedirect();
+        $this->actingAs($owner)->post('/events', ['title' => 'Event 2', 'timezone' => 'Asia/Jakarta', 'status' => EventStatus::Active->value])->assertRedirect();
+        $this->actingAs($owner)->post('/events', ['title' => 'Event 3', 'timezone' => 'Asia/Jakarta', 'status' => EventStatus::Active->value])->assertSessionHasErrors('status');
+
+        $this->assertSame(0, $tenant->fresh()->event_credits);
     }
 
     public function test_tenant_storage_quota_blocks_excess_uploads_without_consuming_guest_quota(): void

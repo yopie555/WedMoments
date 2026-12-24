@@ -14,6 +14,7 @@ class PartnerInvitation extends Model
         'workspace_name',
         'email',
         'plan_code',
+        'initial_event_credits',
         'created_by',
         'expires_at',
         'used_at',
@@ -26,6 +27,7 @@ class PartnerInvitation extends Model
     {
         return [
             'plan_code' => PlanCode::class,
+            'initial_event_credits' => 'integer',
             'expires_at' => 'datetime',
             'used_at' => 'datetime',
             'revoked_at' => 'datetime',

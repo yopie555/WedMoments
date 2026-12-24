@@ -4,6 +4,7 @@ import EventFormFields from '../../Components/EventFormFields.vue';
 import AppLayout from '../../Layouts/AppLayout.vue';
 
 const props = defineProps({
+    eventCredits: { type: Number, default: 0 },
     defaults: { type: Object, required: true },
     options: { type: Object, required: true },
 });
@@ -53,6 +54,19 @@ function submit() {
                 <Link href="/events" class="text-sm font-medium text-stone-600 hover:underline">
                     Back to events
                 </Link>
+            </div>
+
+            <div
+                class="mt-4 rounded-2xl border px-4 py-3 text-sm"
+                :class="eventCredits > 0 ? 'border-emerald-200 bg-emerald-50 text-emerald-900' : 'border-amber-200 bg-amber-50 text-amber-900'"
+            >
+                <span class="font-semibold">Event Credits available: {{ eventCredits }}.</span>
+                <span v-if="eventCredits > 0">
+                    Creating an Active event uses 1 credit. Saving as Draft is free until you activate it.
+                </span>
+                <span v-else>
+                    You have 0 credits — you can still create this event as <strong>Draft</strong> to design Twibbon frames, then top up 1 credit via the WedMoments owner to activate it.
+                </span>
             </div>
 
             <form @submit.prevent="submit" class="mt-6 space-y-6">

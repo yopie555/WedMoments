@@ -89,6 +89,7 @@ class RegisterController extends Controller
                 plan: $invitation->plan_code,
                 timezone: $validated['timezone'] ?? 'Asia/Jakarta',
                 ipAddress: $request->ip(),
+                initialCredits: (int) $invitation->initial_event_credits,
             );
 
             $invitation->update([

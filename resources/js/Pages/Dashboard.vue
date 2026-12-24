@@ -6,6 +6,7 @@ import AppLayout from '../Layouts/AppLayout.vue';
 const props = defineProps({
     subscription: { type: Object, default: null },
     activeEventsCount: { type: Number, default: 0 },
+    eventCredits: { type: Number, default: 0 },
     recentEvents: { type: Array, default: () => [] },
     memberCount: { type: Number, default: 0 },
     recentAuditLogs: { type: Array, default: () => [] },
@@ -57,13 +58,14 @@ const activeTenant = computed(() => page.props.activeTenant ?? null);
             </article>
 
             <article class="rounded-2xl border border-stone-200 bg-white p-5">
-                <p class="text-xs font-semibold uppercase tracking-wider text-stone-500">Event Allowance</p>
+                <p class="text-xs font-semibold uppercase tracking-wider text-stone-500">Event Credits</p>
                 <p class="mt-2 text-2xl font-bold text-stone-950">
-                    {{ activeEventsCount }} / {{ subscription?.max_events ?? 0 }}
+                    {{ eventCredits }}
                 </p>
                 <p class="mt-1 text-xs text-stone-600">
-                    <Link href="/events" class="font-medium text-amber-800 hover:underline">
-                        View all events
+                    {{ activeEventsCount }} active event(s) ·
+                    <Link v-if="activeTenant" :href="`/tenants/${activeTenant.id}/billing`" class="font-medium text-amber-800 hover:underline">
+                        Credits &amp; usage
                     </Link>
                 </p>
             </article>

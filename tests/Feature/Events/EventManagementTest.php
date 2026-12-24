@@ -44,32 +44,61 @@ class EventManagementTest extends TestCase
         $this->assertNotNull($event->primaryQrCode);
     }
 
-    public function test_starter_plan_event_limit_is_enforced_server_side(): void
+    public function test_event_activation_consumes_one_credit_and_archiving_does_not_refund(): void
     {
         $owner = User::factory()->create();
-        app(TenantProvisioningService::class)->createForOwner($owner, 'Starter Studio', PlanCode::Starter);
+        $tenant = app(TenantProvisioningService::class)->createForOwner($owner, 'Starter Studio', PlanCode::Starter, initialCredits: 1);
 
+        // Creating a Draft event does not consume credits
         $this->actingAs($owner)->post('/events', [
-            'title' => 'First Event',
+            'title' => 'First Wedding Draft',
             'timezone' => 'Asia/Jakarta',
+            'status' => EventStatus::Draft->value,
         ])->assertRedirect();
 
-        $this->actingAs($owner)->post('/events', [
-            'title' => 'Second Event Exceeds Limit',
-            'timezone' => 'Asia/Jakarta',
-        ])->assertSessionHasErrors('title');
+        $firstEvent = Event::query()->where('title', 'First Wedding Draft')->firstOrFail();
+        $this->assertSame(1, $tenant->fresh()->event_credits);
+        $this->assertNull($firstEvent->credit_consumed_at);
 
-        $firstEvent = Event::query()->where('title', 'First Event')->firstOrFail();
+        // Activating consumes 1 credit
+        $this->actingAs($owner)->patch("/events/{$firstEvent->getKey()}/status", [
+            'status' => EventStatus::Active->value,
+        ])->assertRedirect();
+
+        $this->assertSame(0, $tenant->fresh()->event_credits);
+        $this->assertNotNull($firstEvent->fresh()->credit_consumed_at);
+
+        // Pausing and re-activating the same event does not consume another credit
+        $this->actingAs($owner)->patch("/events/{$firstEvent->getKey()}/status", [
+            'status' => EventStatus::Paused->value,
+        ])->assertRedirect();
+        $this->actingAs($owner)->patch("/events/{$firstEvent->getKey()}/status", [
+            'status' => EventStatus::Active->value,
+        ])->assertRedirect();
+
+        // Archiving does NOT refund the credit
         $this->actingAs($owner)->patch("/events/{$firstEvent->getKey()}/status", [
             'status' => EventStatus::Archived->value,
         ])->assertRedirect();
+        $this->assertSame(0, $tenant->fresh()->event_credits);
+
+        // Second event can be saved as Draft for prep, but activating it is blocked with 0 credits
+        $this->actingAs($owner)->post('/events', [
+            'title' => 'Second Wedding Blocked Live',
+            'timezone' => 'Asia/Jayapura',
+            'status' => EventStatus::Active->value,
+        ])->assertSessionHasErrors('status');
 
         $this->actingAs($owner)->post('/events', [
-            'title' => 'Replacement Event',
+            'title' => 'Second Wedding Draft',
             'timezone' => 'Asia/Jayapura',
+            'status' => EventStatus::Draft->value,
         ])->assertRedirect();
 
-        $this->assertDatabaseHas('events', ['title' => 'Replacement Event', 'timezone' => 'Asia/Jayapura']);
+        $secondEvent = Event::query()->where('title', 'Second Wedding Draft')->firstOrFail();
+        $this->actingAs($owner)->patch("/events/{$secondEvent->getKey()}/status", [
+            'status' => EventStatus::Active->value,
+        ])->assertSessionHasErrors('status');
     }
 
     public function test_events_are_isolated_across_tenants_and_restricted_for_staff(): void

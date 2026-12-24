@@ -112,12 +112,17 @@ defineProps({
                     v-model="form.status"
                     name="status"
                     required
+                    :aria-invalid="Boolean(form.errors.status)"
+                    :aria-describedby="form.errors.status ? 'ev-status-error' : undefined"
                     class="mt-1.5 min-h-12 w-full rounded-xl border border-stone-300 bg-white px-3.5 py-2.5 text-base text-stone-900"
                 >
                     <option v-for="st in options.statuses" :key="st.value" :value="st.value">
                         {{ st.label }}
                     </option>
                 </select>
+                <p v-if="form.errors.status" id="ev-status-error" role="alert" class="mt-1 text-sm text-rose-700">
+                    {{ form.errors.status }}
+                </p>
             </div>
         </fieldset>
 

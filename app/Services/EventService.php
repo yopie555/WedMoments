@@ -12,15 +12,15 @@ use App\Models\User;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Str;
-use Illuminate\Validation\ValidationException;
 
 /**
- * Manages event creation, settings, lifecycle transitions, and tenant plan limits.
+ * Manages event creation, settings, lifecycle transitions, and pay-per-event credit charging.
  */
 class EventService
 {
     public function __construct(
         private readonly QrCodeService $qrCodes,
+        private readonly EventCreditService $credits,
         private readonly AuditLogService $auditLogs,
     ) {}
 
@@ -31,17 +31,9 @@ class EventService
     {
         $subscription = $tenant->activeSubscription()->first();
 
-        if ($subscription !== null) {
-            $activeCount = $tenant->events()->where('status', '!=', EventStatus::Archived->value)->count();
-            if ($activeCount >= $subscription->max_events) {
-                throw ValidationException::withMessages([
-                    'title' => "Your {$subscription->plan_code->value} plan allows up to {$subscription->max_events} active event(s). Upgrade your plan to create more.",
-                ]);
-            }
-        }
-
         return DB::transaction(function () use ($tenant, $actor, $data, $subscription, $ipAddress): Event {
             $slug = $this->generateUniqueSlug($data['slug'] ?? $data['title']);
+            $status = EventStatus::from($data['status'] ?? EventStatus::Draft->value);
 
             $event = Event::query()->create([
                 'tenant_id' => $tenant->getKey(),
@@ -55,13 +47,17 @@ class EventService
                 'starts_at' => $data['starts_at'] ?? null,
                 'ends_at' => $data['ends_at'] ?? null,
                 'timezone' => $data['timezone'] ?? $tenant->default_timezone ?? 'Asia/Jakarta',
-                'status' => $data['status'] ?? EventStatus::Draft->value,
+                'status' => $status->value,
                 'branding' => [
                     'primary_color' => $data['primary_color'] ?? '#b45309',
                     'accent_color' => $data['accent_color'] ?? '#fef3c7',
                     'welcome_message' => $data['welcome_message'] ?? 'Share your favorite moments with us.',
                 ],
             ]);
+
+            if ($status === EventStatus::Active) {
+                $this->credits->consumeForEvent($event, $actor, $ipAddress);
+            }
 
             $defaultLimit = $subscription?->default_photo_limit_per_session ?? 10;
 
@@ -90,11 +86,11 @@ class EventService
                 actor: $actor,
                 tenant: $tenant,
                 subject: $event,
-                metadata: ['slug' => $event->slug, 'timezone' => $event->timezone],
+                metadata: ['slug' => $event->slug, 'timezone' => $event->timezone, 'status' => $status->value],
                 ipAddress: $ipAddress,
             );
 
-            return $event->load(['setting', 'primaryQrCode']);
+            return $event->fresh(['setting', 'primaryQrCode']);
         });
     }
 
@@ -114,6 +110,11 @@ class EventService
                 'welcome_message' => $data['welcome_message'] ?? null,
             ], static fn ($value) => $value !== null));
 
+            $targetStatus = EventStatus::from($data['status'] ?? $event->status->value);
+            if ($targetStatus === EventStatus::Active && $event->credit_consumed_at === null) {
+                $this->credits->consumeForEvent($event, $actor, $ipAddress);
+            }
+
             $event->update([
                 'title' => $data['title'],
                 'slug' => $slug,
@@ -124,7 +125,7 @@ class EventService
                 'starts_at' => $data['starts_at'] ?? null,
                 'ends_at' => $data['ends_at'] ?? null,
                 'timezone' => $data['timezone'],
-                'status' => $data['status'] ?? $event->status->value,
+                'status' => $targetStatus->value,
                 'branding' => $branding,
             ]);
 
@@ -168,20 +169,26 @@ class EventService
 
     public function transitionStatus(Event $event, User $actor, EventStatus $status, ?string $ipAddress = null): Event
     {
-        $previous = $event->status->value;
+        return DB::transaction(function () use ($event, $actor, $status, $ipAddress): Event {
+            $previous = $event->status->value;
 
-        $event->update(['status' => $status->value]);
+            if ($status === EventStatus::Active && $event->credit_consumed_at === null) {
+                $this->credits->consumeForEvent($event, $actor, $ipAddress);
+            }
 
-        $this->auditLogs->record(
-            action: 'event.status_changed',
-            actor: $actor,
-            tenant: $event->tenant,
-            subject: $event,
-            metadata: ['from' => $previous, 'to' => $status->value],
-            ipAddress: $ipAddress,
-        );
+            $event->update(['status' => $status->value]);
 
-        return $event->fresh(['setting', 'primaryQrCode']);
+            $this->auditLogs->record(
+                action: 'event.status_changed',
+                actor: $actor,
+                tenant: $event->tenant,
+                subject: $event,
+                metadata: ['from' => $previous, 'to' => $status->value],
+                ipAddress: $ipAddress,
+            );
+
+            return $event->fresh(['setting', 'primaryQrCode']);
+        });
     }
 
     private function generateUniqueSlug(string $source, ?int $ignoreEventId = null): string

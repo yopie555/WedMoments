@@ -12,7 +12,7 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Database\Eloquent\Relations\HasOne;
 use Illuminate\Database\Eloquent\SoftDeletes;
 
-#[Fillable(['name', 'slug', 'status', 'owner_id', 'default_timezone', 'settings'])]
+#[Fillable(['name', 'slug', 'status', 'owner_id', 'default_timezone', 'event_credits', 'settings'])]
 class Tenant extends Model
 {
     /** @use HasFactory<TenantFactory> */
@@ -24,6 +24,7 @@ class Tenant extends Model
     protected function casts(): array
     {
         return [
+            'event_credits' => 'integer',
             'settings' => 'array',
         ];
     }
@@ -66,5 +67,10 @@ class Tenant extends Model
     public function events(): HasMany
     {
         return $this->hasMany(Event::class);
+    }
+
+    public function creditTransactions(): HasMany
+    {
+        return $this->hasMany(EventCreditTransaction::class);
     }
 }

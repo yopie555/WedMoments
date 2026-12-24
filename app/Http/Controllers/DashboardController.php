@@ -45,6 +45,7 @@ class DashboardController extends Controller
                 'default_photo_limit_per_session' => $tenant->activeSubscription->default_photo_limit_per_session,
             ] : null,
             'activeEventsCount' => $activeEventsCount,
+            'eventCredits' => (int) ($tenant?->event_credits ?? 0),
             'recentEvents' => $recentEvents,
             'memberCount' => $tenant?->memberships->count() ?? 0,
             'recentAuditLogs' => $tenant
