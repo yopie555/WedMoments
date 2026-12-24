@@ -78,6 +78,7 @@ class EventLandingController extends Controller
             'guestSession' => $guestSession ? $this->sessions->present($guestSession) : null,
             'sessionPhotos' => $sessionPhotos,
             'templates' => $event->templates()
+                ->with('overlayObject:id,width,height')
                 ->where('is_published', true)
                 ->orderByDesc('is_default')
                 ->orderBy('sort_order')
@@ -86,6 +87,8 @@ class EventLandingController extends Controller
                     'id' => $template->getKey(),
                     'name' => $template->name,
                     'is_default' => $template->is_default,
+                    'width' => $template->overlayObject?->width ?? (int) ($template->config['width'] ?? 1080),
+                    'height' => $template->overlayObject?->height ?? (int) ($template->config['height'] ?? 1080),
                     'overlay_url' => route('events.public.templates.overlay', [$event->slug, $template->getKey()]),
                 ]),
         ]);

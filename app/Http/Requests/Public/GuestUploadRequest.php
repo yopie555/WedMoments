@@ -25,6 +25,8 @@ class GuestUploadRequest extends FormRequest
             'crop_zoom' => ['nullable', 'numeric', 'min:1', 'max:3'],
             'crop_offset_x' => ['nullable', 'numeric', 'min:-1', 'max:1'],
             'crop_offset_y' => ['nullable', 'numeric', 'min:-1', 'max:1'],
+            'crop_rotate' => ['nullable', 'numeric', 'min:-180', 'max:180'],
+            'crop_filter' => ['nullable', 'in:none,warm,bw,vintage,bright'],
         ];
     }
 }

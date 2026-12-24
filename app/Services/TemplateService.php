@@ -62,7 +62,7 @@ class TemplateService
                 'name' => $data['name'],
                 'description' => $data['description'] ?? null,
                 'overlay_object_id' => $overlayObj->getKey(),
-                'config' => $this->buildConfig($event, $data),
+                'config' => $this->buildConfig($event, $data, $width, $height),
                 'is_published' => $isPublished,
                 'is_default' => $isDefault,
                 'sort_order' => (int) ($event->templates()->max('sort_order') ?? 0) + 1,
@@ -125,6 +125,8 @@ class TemplateService
             }
 
             $overlayId = $template->overlay_object_id;
+            $width = $oldOverlay?->width ?? 1080;
+            $height = $oldOverlay?->height ?? 1080;
 
             if ($newOverlayData !== null) {
                 [$pngBytes, $width, $height] = $newOverlayData;
@@ -157,7 +159,7 @@ class TemplateService
                 'name' => $data['name'],
                 'description' => $data['description'] ?? null,
                 'overlay_object_id' => $overlayId,
-                'config' => $this->buildConfig($event, $data),
+                'config' => $this->buildConfig($event, $data, $width, $height),
                 'is_published' => $isPublished,
                 'is_default' => $isPublished ? $isDefault : false,
             ]);
@@ -240,50 +242,84 @@ class TemplateService
             return [$pngBytes, (int) $info[0], (int) $info[1]];
         }
 
+        [$width, $height] = $this->dimensionsForAspectRatio((string) ($data['aspect_ratio'] ?? '1:1'));
+
         $pngBytes = $this->generateStudioFramePng(
+            width: $width,
+            height: $height,
             headline: (string) ($data['headline'] ?? $event->title),
             dateLabel: (string) ($data['date_label'] ?? ($event->event_date?->format('d M Y') ?? 'WedMoments')),
             borderColorHex: (string) ($data['primary_color'] ?? ($event->branding['primary_color'] ?? '#b45309')),
             accentColorHex: (string) ($data['accent_color'] ?? ($event->branding['accent_color'] ?? '#fef3c7')),
         );
 
-        return [$pngBytes, 1080, 1080];
+        return [$pngBytes, $width, $height];
+    }
+
+    /**
+     * @return array{0: int, 1: int}
+     */
+    private function dimensionsForAspectRatio(string $ratio): array
+    {
+        return match ($ratio) {
+            '4:5' => [1080, 1350],
+            '9:16' => [1080, 1920],
+            '4:3' => [1440, 1080],
+            default => [1080, 1080],
+        };
     }
 
     /**
      * @param  array<string, mixed>  $data
      * @return array<string, mixed>
      */
-    private function buildConfig(Event $event, array $data): array
+    private function buildConfig(Event $event, array $data, int $width, int $height): array
     {
         return [
             'mode' => $data['mode'] ?? 'studio',
+            'aspect_ratio' => $data['aspect_ratio'] ?? '1:1',
+            'width' => $width,
+            'height' => $height,
             'layout_style' => $data['layout_style'] ?? 'classic_border',
+            'badge_label' => $data['badge_label'] ?? '',
             'headline' => $data['headline'] ?? $event->title,
             'date_label' => $data['date_label'] ?? ($event->event_date?->format('d M Y') ?? ''),
             'sub_label' => $data['sub_label'] ?? '',
             'primary_color' => $data['primary_color'] ?? ($event->branding['primary_color'] ?? '#b45309'),
+            'secondary_color' => $data['secondary_color'] ?? '#78350f',
+            'use_gradient' => (bool) ($data['use_gradient'] ?? false),
             'accent_color' => $data['accent_color'] ?? ($event->branding['accent_color'] ?? '#fef3c7'),
             'text_color' => $data['text_color'] ?? '#ffffff',
             'typography' => $data['typography'] ?? 'serif',
             'text_align' => $data['text_align'] ?? 'center',
+            'text_position' => $data['text_position'] ?? 'bottom',
+            'headline_size' => (int) ($data['headline_size'] ?? 48),
+            'sub_size' => (int) ($data['sub_size'] ?? 26),
+            'text_offset_y' => (int) ($data['text_offset_y'] ?? 0),
+            'letter_spacing' => $data['letter_spacing'] ?? 'normal',
+            'text_shadow' => (bool) ($data['text_shadow'] ?? true),
+            'banner_style' => $data['banner_style'] ?? 'solid',
             'border_width' => (int) ($data['border_width'] ?? 22),
+            'corner_radius' => (int) ($data['corner_radius'] ?? 0),
             'banner_opacity' => (int) ($data['banner_opacity'] ?? 88),
             'show_ornaments' => (bool) ($data['show_ornaments'] ?? true),
+            'logo_position' => $data['logo_position'] ?? 'top_center',
+            'logo_size' => (int) ($data['logo_size'] ?? 100),
         ];
     }
 
     /**
-     * Fallback 1080x1080 transparent PNG generator when no client canvas or PNG upload is supplied.
+     * Fallback transparent PNG generator when no client canvas or PNG upload is supplied.
      */
     private function generateStudioFramePng(
+        int $width,
+        int $height,
         string $headline,
         string $dateLabel,
         string $borderColorHex,
         string $accentColorHex,
     ): string {
-        $size = 1080;
-        $img = imagecreatetruecolor($size, $size);
+        $img = imagecreatetruecolor($width, $height);
         imagealphablending($img, false);
         imagesavealpha($img, true);
 
@@ -300,18 +336,18 @@ class TemplateService
         $white = imagecolorallocatealpha($img, 255, 255, 255, 0);
 
         imagesetthickness($img, 18);
-        imagerectangle($img, 24, 24, $size - 25, $size - 25, $borderColor);
+        imagerectangle($img, 24, 24, $width - 25, $height - 25, $borderColor);
         imagesetthickness($img, 4);
-        imagerectangle($img, 48, 48, $size - 49, $size - 49, $accentColor);
+        imagerectangle($img, 48, 48, $width - 49, $height - 49, $accentColor);
 
-        imagefilledrectangle($img, 48, $size - 165, $size - 49, $size - 49, $bannerBg);
+        imagefilledrectangle($img, 48, $height - 165, $width - 49, $height - 49, $bannerBg);
 
         $cleanHeadline = Str::limit(trim($headline), 42, '');
         $cleanDate = Str::limit(trim($dateLabel), 32, '');
 
-        imagestring($img, 5, 84, $size - 135, $cleanHeadline, $white);
+        imagestring($img, 5, 84, $height - 135, $cleanHeadline, $white);
         if ($cleanDate !== '') {
-            imagestring($img, 4, 84, $size - 98, $cleanDate, $accentColor);
+            imagestring($img, 4, 84, $height - 98, $cleanDate, $accentColor);
         }
 
         ob_start();

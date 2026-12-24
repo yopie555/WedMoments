@@ -51,6 +51,8 @@ class GuestUploadController extends Controller
                 'zoom' => isset($validated['crop_zoom']) ? (float) $validated['crop_zoom'] : 1.0,
                 'offset_x' => isset($validated['crop_offset_x']) ? (float) $validated['crop_offset_x'] : 0.0,
                 'offset_y' => isset($validated['crop_offset_y']) ? (float) $validated['crop_offset_y'] : 0.0,
+                'rotate' => isset($validated['crop_rotate']) ? (float) $validated['crop_rotate'] : 0.0,
+                'filter' => $validated['crop_filter'] ?? 'none',
             ],
         );
 

@@ -167,11 +167,45 @@ class TwibbonStudioTest extends TestCase
                 'crop_zoom' => 1.4,
                 'crop_offset_x' => 0.25,
                 'crop_offset_y' => -0.5,
+                'crop_rotate' => 90,
+                'crop_filter' => 'warm',
             ])
             ->assertCreated();
 
         $photo = $event->photos()->with('framedObject')->findOrFail($upload->json('photo.id'));
         $this->assertSame(1080, $photo->framedObject->width);
         $this->assertSame(1080, $photo->framedObject->height);
+    }
+
+    public function test_studio_supports_story_aspect_ratio_and_cutout_presets(): void
+    {
+        Storage::fake('local');
+
+        $owner = User::factory()->create();
+        $tenant = app(TenantProvisioningService::class)->createForOwner($owner, 'Twibbonize Studio');
+        $event = app(EventService::class)->create($tenant, $owner, [
+            'title' => 'Story Event',
+            'slug' => 'story-event',
+            'status' => EventStatus::Active->value,
+        ]);
+
+        $this->actingAs($owner)->post("/events/{$event->getKey()}/templates", [
+            'name' => 'Story Arch Frame',
+            'aspect_ratio' => '9:16',
+            'layout_style' => 'arch_cutout',
+            'badge_label' => 'THE WEDDING OF',
+            'headline' => 'Story Event',
+            'use_gradient' => true,
+            'secondary_color' => '#78350f',
+            'text_position' => 'split',
+            'banner_style' => 'pill',
+            'is_published' => true,
+        ])->assertRedirect();
+
+        $template = $event->templates()->with('overlayObject')->firstOrFail();
+        $this->assertSame('9:16', $template->config['aspect_ratio']);
+        $this->assertSame('arch_cutout', $template->config['layout_style']);
+        $this->assertSame(1080, $template->overlayObject->width);
+        $this->assertSame(1920, $template->overlayObject->height);
     }
 }

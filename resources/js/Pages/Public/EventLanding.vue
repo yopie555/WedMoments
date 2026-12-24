@@ -1,6 +1,6 @@
 <script setup>
 import { Head, Link, useForm } from '@inertiajs/vue3';
-import { computed, nextTick, onBeforeUnmount, ref } from 'vue';
+import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue';
 
 const props = defineProps({
     event: { type: Object, required: true },
@@ -49,14 +49,34 @@ let mediaStream = null;
 
 const pendingFile = ref(null);
 const previewUrl = ref('');
-const previewNaturalSize = ref({ w: 0, h: 0 });
+const previewImageEl = ref(null);
+const stagedCanvasRef = ref(null);
 const cropBoxRef = ref(null);
 const cropMode = ref('cover');
 const cropZoom = ref(1);
 const cropOffsetX = ref(0);
 const cropOffsetY = ref(0);
+const cropRotate = ref(0);
+const cropFilter = ref('none');
 const isDraggingCrop = ref(false);
 let dragStart = { x: 0, y: 0, offsetX: 0, offsetY: 0 };
+
+const filterOptions = [
+    { id: 'none', label: 'Original', css: 'none' },
+    { id: 'warm', label: 'Warm', css: 'sepia(0.18) saturate(1.15) brightness(1.03)' },
+    { id: 'bw', label: 'B&W', css: 'grayscale(1) contrast(1.08)' },
+    { id: 'vintage', label: 'Vintage', css: 'sepia(0.32) contrast(0.92) brightness(1.04)' },
+    { id: 'bright', label: 'Bright', css: 'brightness(1.1) contrast(1.06)' },
+];
+
+const templateAspect = computed(() => {
+    if (!selectedTemplate.value) {
+        return 1;
+    }
+    const w = Number(selectedTemplate.value.width || 1080);
+    const h = Number(selectedTemplate.value.height || 1080);
+    return w > 0 && h > 0 ? w / h : 1;
+});
 
 const pendingIdempotencyKey = ref('');
 const caption = ref('');
@@ -65,41 +85,70 @@ const uploadProgress = ref(0);
 const uploadError = ref('');
 const uploadSuccess = ref('');
 
-const cropLayout = computed(() => {
-    if (!selectedTemplate.value || !previewNaturalSize.value.w || !previewNaturalSize.value.h) {
+const cropMetrics = computed(() => {
+    const img = previewImageEl.value;
+    if (!selectedTemplate.value || !img?.naturalWidth || !img?.naturalHeight) {
         return null;
     }
 
-    const nw = previewNaturalSize.value.w;
-    const nh = previewNaturalSize.value.h;
-    const baseScale = cropMode.value === 'contain'
-        ? Math.min(1 / nw, 1 / nh)
-        : Math.max(1 / nw, 1 / nh);
-    const scale = baseScale * cropZoom.value;
-    const wFrac = nw * scale;
-    const hFrac = nh * scale;
-    const slackX = Math.max(0, (wFrac - 1) / 2);
-    const slackY = Math.max(0, (hFrac - 1) / 2);
-    const leftFrac = (1 - wFrac) / 2 + cropOffsetX.value * slackX;
-    const topFrac = (1 - hFrac) / 2 + cropOffsetY.value * slackY;
+    const nw = img.naturalWidth;
+    const nh = img.naturalHeight;
+    const cw = 900;
+    const ch = Math.max(1, Math.round(cw / templateAspect.value));
+    const rad = (cropRotate.value * Math.PI) / 180;
+    const rotW = Math.abs(nw * Math.cos(rad)) + Math.abs(nh * Math.sin(rad));
+    const rotH = Math.abs(nw * Math.sin(rad)) + Math.abs(nh * Math.cos(rad));
 
-    return { wFrac, hFrac, slackX, slackY, leftFrac, topFrac };
+    const baseScale = cropMode.value === 'contain'
+        ? Math.min(cw / rotW, ch / rotH)
+        : Math.max(cw / rotW, ch / rotH);
+    const scale = baseScale * cropZoom.value;
+    const scaledRotW = rotW * scale;
+    const scaledRotH = rotH * scale;
+    const slackX = Math.max(0, (scaledRotW - cw) / 2);
+    const slackY = Math.max(0, (scaledRotH - ch) / 2);
+    const posX = (cw - scaledRotW) / 2 + cropOffsetX.value * slackX;
+    const posY = (ch - scaledRotH) / 2 + cropOffsetY.value * slackY;
+
+    return { nw, nh, cw, ch, rad, scale, scaledRotW, scaledRotH, slackX, slackY, posX, posY };
 });
 
-const stagedPhotoStyle = computed(() => {
-    if (!cropLayout.value) {
-        return {};
+function renderStagedPreview() {
+    const canvas = stagedCanvasRef.value;
+    const img = previewImageEl.value;
+    const m = cropMetrics.value;
+    if (!canvas || !img || !m) {
+        return;
     }
 
-    return {
-        position: 'absolute',
-        maxWidth: 'none',
-        width: `${cropLayout.value.wFrac * 100}%`,
-        height: `${cropLayout.value.hFrac * 100}%`,
-        left: `${cropLayout.value.leftFrac * 100}%`,
-        top: `${cropLayout.value.topFrac * 100}%`,
-    };
-});
+    if (canvas.width !== m.cw || canvas.height !== m.ch) {
+        canvas.width = m.cw;
+        canvas.height = m.ch;
+    }
+
+    const ctx = canvas.getContext('2d');
+    ctx.clearRect(0, 0, m.cw, m.ch);
+    const filterDef = filterOptions.find((f) => f.id === cropFilter.value) ?? filterOptions[0];
+
+    if (m.scaledRotW < m.cw || m.scaledRotH < m.ch || Math.abs(cropRotate.value) > 0.01) {
+        ctx.save();
+        ctx.filter = filterDef.css === 'none'
+            ? 'blur(16px) brightness(0.68)'
+            : `${filterDef.css} blur(16px) brightness(0.68)`;
+        const bgScale = Math.max(m.cw / m.nw, m.ch / m.nh);
+        const bw = m.nw * bgScale;
+        const bh = m.nh * bgScale;
+        ctx.drawImage(img, (m.cw - bw) / 2, (m.ch - bh) / 2, bw, bh);
+        ctx.restore();
+    }
+
+    ctx.save();
+    ctx.filter = filterDef.css;
+    ctx.translate(m.posX + m.scaledRotW / 2, m.posY + m.scaledRotH / 2);
+    ctx.rotate(m.rad);
+    ctx.drawImage(img, -(m.nw * m.scale) / 2, -(m.nh * m.scale) / 2, m.nw * m.scale, m.nh * m.scale);
+    ctx.restore();
+}
 
 const quotaPercent = computed(() => {
     if (!activeSession.value || !activeSession.value.photo_limit) {
@@ -190,7 +239,7 @@ function captureFromCamera() {
     const vh = video.videoHeight;
     const rect = video.getBoundingClientRect();
     const targetRatio = selectedTemplate.value
-        ? 1
+        ? templateAspect.value
         : (rect.width > 0 && rect.height > 0 ? rect.width / rect.height : vw / vh);
     const sourceRatio = vw / vh;
 
@@ -263,20 +312,30 @@ function resetCrop(mode = 'cover') {
     cropZoom.value = 1;
     cropOffsetX.value = 0;
     cropOffsetY.value = 0;
+    cropRotate.value = 0;
+    cropFilter.value = 'none';
+}
+
+function rotateStep(deltaDeg) {
+    let next = cropRotate.value + deltaDeg;
+    if (next > 180) {
+        next -= 360;
+    } else if (next < -180) {
+        next += 360;
+    }
+    cropRotate.value = next;
 }
 
 function onPreviewLoaded(e) {
-    const img = e.target;
-    if (img?.naturalWidth && img?.naturalHeight) {
-        previewNaturalSize.value = { w: img.naturalWidth, h: img.naturalHeight };
-    }
+    previewImageEl.value = e.target;
+    nextTick(renderStagedPreview);
 }
 
 function onCropPointerDown(e) {
-    if (!selectedTemplate.value || !cropLayout.value) {
+    if (!selectedTemplate.value || !cropMetrics.value) {
         return;
     }
-    if (cropLayout.value.slackX <= 0 && cropLayout.value.slackY <= 0) {
+    if (cropMetrics.value.slackX <= 0 && cropMetrics.value.slackY <= 0) {
         return;
     }
     isDraggingCrop.value = true;
@@ -290,18 +349,21 @@ function onCropPointerDown(e) {
 }
 
 function onCropPointerMove(e) {
-    if (!isDraggingCrop.value || !cropBoxRef.value || !cropLayout.value) {
+    if (!isDraggingCrop.value || !cropBoxRef.value || !cropMetrics.value) {
         return;
     }
-    const boxSize = cropBoxRef.value.clientWidth || 1;
-    const dxFrac = (e.clientX - dragStart.x) / boxSize;
-    const dyFrac = (e.clientY - dragStart.y) / boxSize;
+    const boxW = cropBoxRef.value.clientWidth || 1;
+    const boxH = cropBoxRef.value.clientHeight || 1;
+    const scaleToCanvasX = cropMetrics.value.cw / boxW;
+    const scaleToCanvasY = cropMetrics.value.ch / boxH;
+    const dxCanvas = (e.clientX - dragStart.x) * scaleToCanvasX;
+    const dyCanvas = (e.clientY - dragStart.y) * scaleToCanvasY;
 
-    if (cropLayout.value.slackX > 0) {
-        cropOffsetX.value = Math.max(-1, Math.min(1, dragStart.offsetX + dxFrac / cropLayout.value.slackX));
+    if (cropMetrics.value.slackX > 0) {
+        cropOffsetX.value = Math.max(-1, Math.min(1, dragStart.offsetX + dxCanvas / cropMetrics.value.slackX));
     }
-    if (cropLayout.value.slackY > 0) {
-        cropOffsetY.value = Math.max(-1, Math.min(1, dragStart.offsetY + dyFrac / cropLayout.value.slackY));
+    if (cropMetrics.value.slackY > 0) {
+        cropOffsetY.value = Math.max(-1, Math.min(1, dragStart.offsetY + dyCanvas / cropMetrics.value.slackY));
     }
 }
 
@@ -320,7 +382,7 @@ function clearPreview() {
     }
     pendingFile.value = null;
     previewUrl.value = '';
-    previewNaturalSize.value = { w: 0, h: 0 };
+    previewImageEl.value = null;
     resetCrop('cover');
     pendingIdempotencyKey.value = '';
     caption.value = '';
@@ -329,6 +391,11 @@ function clearPreview() {
         fileInputRef.value.value = '';
     }
 }
+
+watch(
+    () => [selectedTemplateId.value, cropMode.value, cropZoom.value, cropOffsetX.value, cropOffsetY.value, cropRotate.value, cropFilter.value],
+    () => nextTick(renderStagedPreview),
+);
 
 function getXsrfToken() {
     const match = document.cookie.match(/(?:^|; )XSRF-TOKEN=([^;]+)/);
@@ -354,6 +421,8 @@ function uploadPhoto() {
         body.append('crop_zoom', String(cropZoom.value));
         body.append('crop_offset_x', String(cropOffsetX.value));
         body.append('crop_offset_y', String(cropOffsetY.value));
+        body.append('crop_rotate', String(cropRotate.value));
+        body.append('crop_filter', cropFilter.value);
     }
     if (caption.value.trim()) {
         body.append('caption', caption.value.trim());
@@ -674,9 +743,8 @@ onBeforeUnmount(() => {
                             <div class="relative flex flex-1 items-center justify-center overflow-hidden bg-black">
                                 <div
                                     class="relative overflow-hidden bg-black"
-                                    :class="selectedTemplate
-                                        ? 'aspect-square w-full max-w-[min(100vw,calc(100dvh-13.5rem))] rounded-2xl shadow-2xl'
-                                        : 'h-full w-full'"
+                                    :class="selectedTemplate ? 'rounded-2xl shadow-2xl w-full' : 'h-full w-full'"
+                                    :style="selectedTemplate ? { aspectRatio: `${selectedTemplate.width || 1080} / ${selectedTemplate.height || 1080}`, maxWidth: `min(100vw, calc((100dvh - 13.5rem) * ${templateAspect}))` } : {}"
                                 >
                                     <video
                                         ref="videoRef"
@@ -776,27 +844,25 @@ onBeforeUnmount(() => {
                             <div
                                 ref="cropBoxRef"
                                 class="relative mx-auto overflow-hidden rounded-xl bg-stone-900 select-none"
-                                :class="selectedTemplate ? 'aspect-square max-w-sm touch-none cursor-grab active:cursor-grabbing' : ''"
+                                :class="selectedTemplate ? 'w-full max-w-sm touch-none cursor-grab active:cursor-grabbing' : ''"
+                                :style="selectedTemplate ? { aspectRatio: `${selectedTemplate.width || 1080} / ${selectedTemplate.height || 1080}` } : {}"
                                 @pointerdown="onCropPointerDown"
                                 @pointermove="onCropPointerMove"
                                 @pointerup="onCropPointerEnd"
                                 @pointercancel="onCropPointerEnd"
                             >
                                 <img
-                                    v-if="selectedTemplate && cropMode === 'contain'"
-                                    :src="previewUrl"
-                                    alt=""
-                                    aria-hidden="true"
-                                    class="pointer-events-none absolute inset-0 h-full w-full scale-110 object-cover blur-lg brightness-75"
-                                >
-                                <img
                                     :src="previewUrl"
                                     alt="Selected photo preview"
                                     draggable="false"
                                     @load="onPreviewLoaded"
-                                    :style="selectedTemplate ? stagedPhotoStyle : {}"
-                                    :class="selectedTemplate ? 'pointer-events-none' : 'max-h-80 w-full object-contain'"
+                                    :class="selectedTemplate ? 'visually-hidden' : 'max-h-80 w-full object-contain'"
                                 >
+                                <canvas
+                                    v-if="selectedTemplate"
+                                    ref="stagedCanvasRef"
+                                    class="pointer-events-none block h-full w-full"
+                                ></canvas>
                                 <img
                                     v-if="selectedTemplate"
                                     :src="selectedTemplate.overlay_url"
@@ -806,16 +872,16 @@ onBeforeUnmount(() => {
                                 >
                             </div>
 
-                            <!-- Interactive Frame Adjuster (Pan / Zoom / Fit vs Fill) -->
-                            <div v-if="selectedTemplate" class="rounded-xl border border-stone-200 bg-white p-3 space-y-2.5">
+                            <!-- Interactive Frame Adjuster (Pan / Zoom / Rotate / Filter / Fit vs Fill) -->
+                            <div v-if="selectedTemplate" class="rounded-xl border border-stone-200 bg-white p-3 space-y-3">
                                 <div class="flex flex-wrap items-center justify-between gap-2">
                                     <span class="text-xs font-medium text-stone-600">
-                                        Drag photo to position inside frame
+                                        Drag photo to adjust inside frame
                                     </span>
                                     <div class="inline-flex rounded-lg border border-stone-200 bg-stone-50 p-0.5">
                                         <button
                                             type="button"
-                                            @click="resetCrop('cover')"
+                                            @click="cropMode = 'cover'; cropOffsetX = 0; cropOffsetY = 0;"
                                             class="rounded-md px-2.5 py-1 text-xs font-semibold transition"
                                             :class="cropMode === 'cover' ? 'bg-white text-stone-900 shadow-xs' : 'text-stone-600'"
                                         >
@@ -823,7 +889,7 @@ onBeforeUnmount(() => {
                                         </button>
                                         <button
                                             type="button"
-                                            @click="resetCrop('contain')"
+                                            @click="cropMode = 'contain'; cropOffsetX = 0; cropOffsetY = 0;"
                                             class="rounded-md px-2.5 py-1 text-xs font-semibold transition"
                                             :class="cropMode === 'contain' ? 'bg-white text-stone-900 shadow-xs' : 'text-stone-600'"
                                         >
@@ -832,26 +898,75 @@ onBeforeUnmount(() => {
                                     </div>
                                 </div>
 
-                                <div class="flex items-center gap-3">
-                                    <label for="crop-zoom-slider" class="text-xs font-medium text-stone-700 shrink-0">
-                                        Zoom {{ cropZoom.toFixed(1) }}×
-                                    </label>
-                                    <input
-                                        id="crop-zoom-slider"
-                                        v-model.number="cropZoom"
-                                        type="range"
-                                        min="1"
-                                        max="3"
-                                        step="0.05"
-                                        class="w-full accent-amber-700"
-                                    >
-                                    <button
-                                        type="button"
-                                        @click="resetCrop(cropMode)"
-                                        class="shrink-0 rounded-lg border border-stone-300 px-2.5 py-1 text-xs font-semibold text-stone-700 hover:bg-stone-100"
-                                    >
-                                        Reset
-                                    </button>
+                                <div class="grid gap-2.5 sm:grid-cols-2">
+                                    <div class="flex items-center gap-2">
+                                        <label for="crop-zoom-slider" class="text-xs font-medium text-stone-700 shrink-0 w-18">
+                                            Zoom {{ cropZoom.toFixed(1) }}×
+                                        </label>
+                                        <input
+                                            id="crop-zoom-slider"
+                                            v-model.number="cropZoom"
+                                            type="range"
+                                            min="1"
+                                            max="3"
+                                            step="0.05"
+                                            class="w-full accent-amber-700"
+                                        >
+                                    </div>
+
+                                    <div class="flex items-center gap-2">
+                                        <label for="crop-rotate-slider" class="text-xs font-medium text-stone-700 shrink-0 w-18">
+                                            Rotate {{ cropRotate }}°
+                                        </label>
+                                        <input
+                                            id="crop-rotate-slider"
+                                            v-model.number="cropRotate"
+                                            type="range"
+                                            min="-180"
+                                            max="180"
+                                            step="1"
+                                            class="w-full accent-amber-700"
+                                        >
+                                    </div>
+                                </div>
+
+                                <div class="flex flex-wrap items-center justify-between gap-2">
+                                    <div class="flex flex-wrap gap-1">
+                                        <button
+                                            v-for="f in filterOptions"
+                                            :key="f.id"
+                                            type="button"
+                                            @click="cropFilter = f.id"
+                                            class="rounded-full border px-2.5 py-1 text-[11px] font-semibold transition"
+                                            :class="cropFilter === f.id ? 'border-amber-700 bg-amber-50 text-amber-900' : 'border-stone-200 text-stone-700'"
+                                        >
+                                            {{ f.label }}
+                                        </button>
+                                    </div>
+
+                                    <div class="flex items-center gap-1.5">
+                                        <button
+                                            type="button"
+                                            @click="rotateStep(-90)"
+                                            class="rounded-lg border border-stone-300 px-2 py-1 text-xs font-semibold text-stone-700 hover:bg-stone-100"
+                                        >
+                                            ↺ 90°
+                                        </button>
+                                        <button
+                                            type="button"
+                                            @click="rotateStep(90)"
+                                            class="rounded-lg border border-stone-300 px-2 py-1 text-xs font-semibold text-stone-700 hover:bg-stone-100"
+                                        >
+                                            ↻ 90°
+                                        </button>
+                                        <button
+                                            type="button"
+                                            @click="resetCrop(cropMode)"
+                                            class="rounded-lg border border-stone-300 px-2.5 py-1 text-xs font-semibold text-stone-700 hover:bg-stone-100"
+                                        >
+                                            Reset
+                                        </button>
+                                    </div>
                                 </div>
                             </div>
 

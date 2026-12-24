@@ -119,9 +119,9 @@ class ImageProcessingService
     }
 
     /**
-     * Composite a transparent PNG twibbon overlay over the guest photo with optional user pan/zoom/fit alignment.
+     * Composite a transparent PNG twibbon overlay over the guest photo with optional pan/zoom/rotate/filter/fit alignment.
      *
-     * @param  array{crop_mode?: string, zoom?: float, offset_x?: float, offset_y?: float}  $frameCrop
+     * @param  array{crop_mode?: string, zoom?: float, offset_x?: float, offset_y?: float, rotate?: float, filter?: string}  $frameCrop
      * @return array{bytes: string, width: int, height: int, mime_type: string, extension: string}
      */
     public function applyFrameOverlay(string $photoBytes, string $overlayPngBytes, array $frameCrop = []): array
@@ -141,6 +141,14 @@ class ImageProcessingService
         $zoom = max(1.0, min(3.0, (float) ($frameCrop['zoom'] ?? 1.0)));
         $offsetX = max(-1.0, min(1.0, (float) ($frameCrop['offset_x'] ?? 0.0)));
         $offsetY = max(-1.0, min(1.0, (float) ($frameCrop['offset_y'] ?? 0.0)));
+        $rotate = max(-180.0, min(180.0, (float) ($frameCrop['rotate'] ?? 0.0)));
+        $filter = (string) ($frameCrop['filter'] ?? 'none');
+
+        $this->applyPhotoFilter($base, $filter);
+
+        if (abs($rotate) > 0.01) {
+            $base->rotate($rotate, 'rgba(0, 0, 0, 0)');
+        }
 
         $srcWidth = max(1, $base->width());
         $srcHeight = max(1, $base->height());
@@ -161,11 +169,10 @@ class ImageProcessingService
 
         $canvas = $this->manager->createImage($targetWidth, $targetHeight);
 
-        if ($scaledWidth < $targetWidth || $scaledHeight < $targetHeight) {
-            $backdrop = $this->decodeAndOrient($photoBytes)
-                ->cover($targetWidth, $targetHeight)
-                ->blur(18)
-                ->brightness(-30);
+        if ($scaledWidth < $targetWidth || $scaledHeight < $targetHeight || abs($rotate) > 0.01) {
+            $backdrop = $this->decodeAndOrient($photoBytes);
+            $this->applyPhotoFilter($backdrop, $filter);
+            $backdrop->cover($targetWidth, $targetHeight)->blur(18)->brightness(-30);
             $canvas->insert($backdrop, 0, 0, Alignment::TOP_LEFT);
         }
 
@@ -187,6 +194,17 @@ class ImageProcessingService
             'mime_type' => 'image/jpeg',
             'extension' => 'jpg',
         ];
+    }
+
+    private function applyPhotoFilter(ImageInterface $image, string $filter): void
+    {
+        match ($filter) {
+            'bw' => $image->grayscale()->contrast(8),
+            'warm' => $image->colorize(12, 4, -8)->brightness(3),
+            'vintage' => $image->colorize(10, 6, -12)->contrast(-8)->brightness(4),
+            'bright' => $image->brightness(10)->contrast(6),
+            default => null,
+        };
     }
 
     private function decodeAndOrient(string $bytes): ImageInterface
