@@ -32,19 +32,16 @@ const user = computed(() => page.props.auth?.user ?? null);
                 </Link>
                 <template v-else>
                     <Link
-                        href="/register"
+                        href="/login"
                         class="min-h-12 inline-flex items-center rounded-xl bg-amber-700 px-6 py-3 text-base font-semibold text-white hover:bg-amber-800"
                     >
-                        Start your workspace
-                    </Link>
-                    <Link
-                        href="/login"
-                        class="min-h-12 inline-flex items-center rounded-xl border border-stone-300 bg-white px-6 py-3 text-base font-semibold text-stone-800 hover:bg-stone-100"
-                    >
-                        Sign in
+                        Owner & Partner Sign In
                     </Link>
                 </template>
             </div>
+            <p v-if="!user" class="mt-4 text-xs text-stone-500">
+                Private platform managed by the owner. Wedding Organizer partners require a special invitation link.
+            </p>
         </section>
 
         <section class="mt-8 grid gap-4 sm:grid-cols-3">

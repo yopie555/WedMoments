@@ -18,6 +18,7 @@ class RegisterRequest extends FormRequest
     public function rules(): array
     {
         return [
+            'invite_token' => ['required', 'string', 'max:64'],
             'name' => ['required', 'string', 'max:120'],
             'workspace_name' => ['required', 'string', 'max:120'],
             'email' => ['required', 'string', 'lowercase', 'email', 'max:255', 'unique:users,email'],

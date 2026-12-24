@@ -3,12 +3,18 @@ import { Head, Link, useForm } from '@inertiajs/vue3';
 import { ref } from 'vue';
 import AppLayout from '../../Layouts/AppLayout.vue';
 
+const props = defineProps({
+    invitation: { type: Object, default: null },
+    inviteError: { type: String, default: null },
+});
+
 const showPassword = ref(false);
 
 const form = useForm({
+    invite_token: props.invitation?.token ?? '',
     name: '',
-    workspace_name: '',
-    email: '',
+    workspace_name: props.invitation?.workspace_name ?? '',
+    email: props.invitation?.email ?? '',
     password: '',
     timezone: 'Asia/Jakarta',
 });
@@ -29,12 +35,51 @@ function submit() {
 </script>
 
 <template>
-    <Head title="Create workspace" />
+    <Head title="Partner WO Onboarding" />
     <AppLayout>
-        <div class="mx-auto max-w-md rounded-2xl border border-stone-200 bg-white p-6 shadow-xs sm:p-8">
-            <h1 class="text-2xl font-bold tracking-tight text-stone-950">Create your workspace</h1>
+        <div v-if="!invitation" class="mx-auto max-w-md rounded-2xl border border-stone-200 bg-white p-6 shadow-xs sm:p-8">
+            <p class="inline-flex rounded-full bg-amber-100 px-3 py-1 text-xs font-semibold uppercase tracking-wider text-amber-900">
+                Invite-Only Partner Access
+            </p>
+            <h1 class="mt-4 text-2xl font-bold tracking-tight text-stone-950">
+                Public registration is closed
+            </h1>
+            <p v-if="inviteError" role="alert" class="mt-3 rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-900">
+                {{ inviteError }}
+            </p>
+            <p class="mt-3 text-sm leading-relaxed text-stone-600">
+                WedMoments is operated by a sole platform owner. Partner Wedding Organizers require a dedicated
+                invitation link or pre-provisioned account from the owner to access a workspace.
+            </p>
+            <div class="mt-6 flex flex-wrap gap-3">
+                <Link
+                    href="/login"
+                    class="min-h-12 inline-flex flex-1 items-center justify-center rounded-xl bg-amber-700 px-4 py-2.5 text-sm font-semibold text-white hover:bg-amber-800"
+                >
+                    Sign in with existing account
+                </Link>
+                <Link
+                    href="/"
+                    class="min-h-12 inline-flex items-center justify-center rounded-xl border border-stone-300 bg-white px-4 py-2.5 text-sm font-medium text-stone-700 hover:bg-stone-100"
+                >
+                    Home
+                </Link>
+            </div>
+        </div>
+
+        <div v-else class="mx-auto max-w-md rounded-2xl border border-stone-200 bg-white p-6 shadow-xs sm:p-8">
+            <div class="flex flex-wrap items-center justify-between gap-2">
+                <p class="inline-flex rounded-full bg-amber-100 px-3 py-1 text-xs font-semibold uppercase tracking-wider text-amber-900">
+                    Partner WO Invitation
+                </p>
+                <span class="rounded-full bg-stone-100 px-3 py-1 text-xs font-medium capitalize text-stone-700">
+                    {{ invitation.plan_code }} plan
+                </span>
+            </div>
+
+            <h1 class="mt-3 text-2xl font-bold tracking-tight text-stone-950">Activate your partner workspace</h1>
             <p class="mt-1 text-sm text-stone-600">
-                Set up your organizer account with a Starter tenant workspace.
+                Complete your Wedding Organizer account using your private invitation link.
             </p>
 
             <form @submit.prevent="submit" class="mt-6 space-y-4">
@@ -61,7 +106,7 @@ function submit() {
 
                 <div>
                     <label for="reg-workspace" class="block text-sm font-medium text-stone-800">
-                        Studio or organizer name
+                        WO / Studio name
                     </label>
                     <input
                         id="reg-workspace"
@@ -100,10 +145,14 @@ function submit() {
                         spellcheck="false"
                         enterkeyhint="next"
                         required
+                        :readonly="invitation.email_locked"
                         :aria-invalid="Boolean(form.errors.email)"
                         :aria-describedby="form.errors.email ? 'reg-email-error' : undefined"
-                        class="mt-1.5 min-h-12 w-full rounded-xl border border-stone-300 bg-white px-3.5 py-2.5 text-base text-stone-900"
+                        class="mt-1.5 min-h-12 w-full rounded-xl border border-stone-300 bg-white px-3.5 py-2.5 text-base text-stone-900 read-only:bg-stone-100 read-only:text-stone-600"
                     >
+                    <p v-if="invitation.email_locked" class="mt-1 text-xs text-stone-500">
+                        This invitation is locked to {{ invitation.email }}.
+                    </p>
                     <p v-if="form.errors.email" id="reg-email-error" role="alert" class="mt-1 text-sm text-rose-700">
                         {{ form.errors.email }}
                     </p>
@@ -133,7 +182,7 @@ function submit() {
                         :type="showPassword ? 'text' : 'password'"
                         autocomplete="new-password"
                         minlength="8"
-                        enterkeyhint="next"
+                        enterkeyhint="done"
                         required
                         :aria-invalid="Boolean(form.errors.password)"
                         :aria-describedby="form.errors.password ? 'reg-password-error' : 'reg-password-hint'"
@@ -165,12 +214,12 @@ function submit() {
                     :disabled="form.processing"
                     class="min-h-12 w-full rounded-xl bg-amber-700 px-4 py-3 text-base font-semibold text-white hover:bg-amber-800 disabled:opacity-60"
                 >
-                    {{ form.processing ? 'Creating workspace...' : 'Create workspace' }}
+                    {{ form.processing ? 'Activating workspace...' : 'Activate Partner Workspace' }}
                 </button>
             </form>
 
             <p class="mt-6 text-center text-sm text-stone-600">
-                Already have an account?
+                Already activated?
                 <Link href="/login" class="font-semibold text-amber-800 hover:underline">
                     Sign in
                 </Link>

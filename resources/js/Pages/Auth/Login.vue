@@ -113,11 +113,8 @@ function submit() {
                 </button>
             </form>
 
-            <p class="mt-6 text-center text-sm text-stone-600">
-                New organizer?
-                <Link href="/register" class="font-semibold text-amber-800 hover:underline">
-                    Create a workspace
-                </Link>
+            <p class="mt-6 text-center text-xs leading-relaxed text-stone-500">
+                Partner Wedding Organizer? Request a special invitation link or credentials from the WedMoments owner.
             </p>
         </div>
     </AppLayout>

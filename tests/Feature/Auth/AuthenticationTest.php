@@ -4,9 +4,11 @@ namespace Tests\Feature\Auth;
 
 use App\Enums\PlanCode;
 use App\Enums\TenantRole;
+use App\Models\PartnerInvitation;
 use App\Models\Tenant;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Inertia\Testing\AssertableInertia as Assert;
 use Tests\TestCase;
 
 class AuthenticationTest extends TestCase
@@ -20,9 +22,62 @@ class AuthenticationTest extends TestCase
         $response->assertOk();
     }
 
-    public function test_user_registration_provisions_tenant_workspace_and_starter_plan(): void
+    public function test_public_registration_without_invitation_is_blocked(): void
     {
+        $this->get('/register')
+            ->assertOk()
+            ->assertInertia(fn (Assert $page) => $page
+                ->component('Auth/Register')
+                ->where('invitation', null)
+            );
+
+        $this->post('/register', [
+            'invite_token' => 'missing-or-invalid-token',
+            'name' => 'Stranger',
+            'workspace_name' => 'Random Studio',
+            'email' => 'stranger@example.com',
+            'password' => 'SecretPass123!',
+            'timezone' => 'Asia/Jakarta',
+        ])->assertForbidden();
+
+        $this->assertDatabaseMissing('users', ['email' => 'stranger@example.com']);
+        $this->assertGuest();
+    }
+
+    public function test_partner_registration_with_valid_invitation_provisions_workspace_once(): void
+    {
+        $admin = User::factory()->superAdmin()->create();
+        $invitation = PartnerInvitation::query()->create([
+            'token' => 'wo-invite-token-123',
+            'label' => 'Mitra WO Bandung',
+            'workspace_name' => 'Siti Moments Studio',
+            'email' => 'siti@example.com',
+            'plan_code' => PlanCode::Business,
+            'created_by' => $admin->getKey(),
+            'expires_at' => now()->addDays(7),
+        ]);
+
+        $this->get('/register?invite=wo-invite-token-123')
+            ->assertOk()
+            ->assertInertia(fn (Assert $page) => $page
+                ->component('Auth/Register')
+                ->where('invitation.token', 'wo-invite-token-123')
+                ->where('invitation.email_locked', true)
+                ->where('invitation.plan_code', PlanCode::Business->value)
+            );
+
+        // Mismatched email fails validation and leaves invitation usable
+        $this->post('/register', [
+            'invite_token' => 'wo-invite-token-123',
+            'name' => 'Other Person',
+            'workspace_name' => 'Other Studio',
+            'email' => 'other@example.com',
+            'password' => 'SecretPass123!',
+            'timezone' => 'Asia/Jakarta',
+        ])->assertSessionHasErrors('email');
+
         $response = $this->post('/register', [
+            'invite_token' => 'wo-invite-token-123',
             'name' => 'Siti Organizer',
             'workspace_name' => 'Siti Moments Studio',
             'email' => 'siti@example.com',
@@ -39,8 +94,24 @@ class AuthenticationTest extends TestCase
         $this->assertSame('Siti Moments Studio', $tenant->name);
         $this->assertSame('Asia/Jakarta', $tenant->default_timezone);
         $this->assertTrue($user->belongsToTenant($tenant, TenantRole::TenantAdmin));
-        $this->assertSame(PlanCode::Starter, $tenant->activeSubscription?->plan_code);
+        $this->assertSame(PlanCode::Business, $tenant->activeSubscription?->plan_code);
         $this->assertSame(10, $tenant->activeSubscription?->default_photo_limit_per_session);
+
+        $invitation->refresh();
+        $this->assertNotNull($invitation->used_at);
+        $this->assertSame($user->getKey(), $invitation->used_by_user_id);
+        $this->assertSame($tenant->getKey(), $invitation->created_tenant_id);
+
+        // Reusing the same one-time invite is forbidden
+        $this->post('/logout');
+        $this->post('/register', [
+            'invite_token' => 'wo-invite-token-123',
+            'name' => 'Second Attempt',
+            'workspace_name' => 'Second Studio',
+            'email' => 'second@example.com',
+            'password' => 'SecretPass123!',
+            'timezone' => 'Asia/Jakarta',
+        ])->assertForbidden();
     }
 
     public function test_active_user_can_authenticate_and_suspended_user_is_rejected(): void
