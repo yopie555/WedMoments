@@ -119,17 +119,28 @@ class ImageProcessingService
     }
 
     /**
-     * Composite a transparent PNG twibbon overlay over the guest photo.
+     * Composite a transparent PNG twibbon overlay over the guest photo without distorting the frame's aspect ratio.
      *
      * @return array{bytes: string, width: int, height: int, mime_type: string, extension: string}
      */
     public function applyFrameOverlay(string $photoBytes, string $overlayPngBytes): array
     {
         $base = $this->decodeAndOrient($photoBytes);
-        $base->scaleDown(width: 2048, height: 2048);
-
         $overlay = $this->manager->decodeBinary($overlayPngBytes);
-        $overlay->resize(width: $base->width(), height: $base->height());
+
+        $overlayWidth = max(1, $overlay->width());
+        $overlayHeight = max(1, $overlay->height());
+
+        $maxEdge = 1440;
+        $scale = min(1.0, $maxEdge / max($overlayWidth, $overlayHeight));
+        $targetWidth = max(1, (int) round($overlayWidth * $scale));
+        $targetHeight = max(1, (int) round($overlayHeight * $scale));
+
+        $base->cover($targetWidth, $targetHeight);
+
+        if ($overlayWidth !== $targetWidth || $overlayHeight !== $targetHeight) {
+            $overlay->resize(width: $targetWidth, height: $targetHeight);
+        }
 
         $base->insert($overlay, 0, 0, Alignment::TOP_LEFT);
 

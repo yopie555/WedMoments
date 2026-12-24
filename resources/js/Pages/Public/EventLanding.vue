@@ -141,17 +141,44 @@ function captureFromCamera() {
         return;
     }
 
+    const vw = video.videoWidth;
+    const vh = video.videoHeight;
+    const rect = video.getBoundingClientRect();
+    const targetRatio = selectedTemplate.value
+        ? 1
+        : (rect.width > 0 && rect.height > 0 ? rect.width / rect.height : vw / vh);
+    const sourceRatio = vw / vh;
+
+    // Match the exact object-cover crop visible inside the viewfinder
+    let sx = 0;
+    let sy = 0;
+    let sw = vw;
+    let sh = vh;
+
+    if (sourceRatio > targetRatio) {
+        sw = Math.round(vh * targetRatio);
+        sx = Math.round((vw - sw) / 2);
+    } else if (sourceRatio < targetRatio) {
+        sh = Math.round(vw / targetRatio);
+        sy = Math.round((vh - sh) / 2);
+    }
+
+    const maxEdge = 1440;
+    const outScale = Math.min(1, maxEdge / Math.max(sw, sh));
+    const outW = Math.max(1, Math.round(sw * outScale));
+    const outH = Math.max(1, Math.round(sh * outScale));
+
     const canvas = document.createElement('canvas');
-    canvas.width = video.videoWidth;
-    canvas.height = video.videoHeight;
+    canvas.width = outW;
+    canvas.height = outH;
     const ctx = canvas.getContext('2d');
 
     if (facingMode.value === 'user') {
-        ctx.translate(canvas.width, 0);
+        ctx.translate(outW, 0);
         ctx.scale(-1, 1);
     }
 
-    ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+    ctx.drawImage(video, sx, sy, sw, sh, 0, 0, outW, outH);
 
     canvas.toBlob(
         (blob) => {
@@ -537,22 +564,29 @@ onBeforeUnmount(() => {
                                 Camera Viewfinder — {{ event.title }}
                             </h1>
 
-                            <div class="relative flex-1 overflow-hidden bg-black">
-                                <video
-                                    ref="videoRef"
-                                    autoplay
-                                    playsinline
-                                    muted
-                                    class="h-full w-full object-cover"
-                                    :class="facingMode === 'user' ? '-scale-x-100' : ''"
-                                ></video>
-
-                                <img
-                                    v-if="selectedTemplate"
-                                    :src="selectedTemplate.overlay_url"
-                                    :alt="`${selectedTemplate.name} frame overlay`"
-                                    class="pointer-events-none absolute inset-0 h-full w-full object-contain"
+                            <div class="relative flex flex-1 items-center justify-center overflow-hidden bg-black">
+                                <div
+                                    class="relative overflow-hidden bg-black"
+                                    :class="selectedTemplate
+                                        ? 'aspect-square w-full max-w-[min(100vw,calc(100dvh-13.5rem))] rounded-2xl shadow-2xl'
+                                        : 'h-full w-full'"
                                 >
+                                    <video
+                                        ref="videoRef"
+                                        autoplay
+                                        playsinline
+                                        muted
+                                        class="h-full w-full object-cover"
+                                        :class="facingMode === 'user' ? '-scale-x-100' : ''"
+                                    ></video>
+
+                                    <img
+                                        v-if="selectedTemplate"
+                                        :src="selectedTemplate.overlay_url"
+                                        :alt="`${selectedTemplate.name} frame overlay`"
+                                        class="pointer-events-none absolute inset-0 h-full w-full object-fill"
+                                    >
+                                </div>
 
                                 <!-- Top HUD -->
                                 <div class="absolute inset-x-0 top-0 flex items-center justify-between gap-3 bg-linear-to-b from-black/75 via-black/35 to-transparent px-4 pt-[max(1rem,env(safe-area-inset-top))] pb-8">
@@ -632,8 +666,15 @@ onBeforeUnmount(() => {
 
                         <!-- Staged Photo Preview & Upload -->
                         <div v-if="previewUrl" class="rounded-2xl border border-stone-200 bg-stone-50 p-4 space-y-3">
-                            <div class="relative overflow-hidden rounded-xl bg-stone-900">
-                                <img :src="previewUrl" alt="Selected photo preview" class="max-h-80 w-full object-contain">
+                            <div
+                                class="relative mx-auto overflow-hidden rounded-xl bg-stone-900"
+                                :class="selectedTemplate ? 'aspect-square max-w-sm' : ''"
+                            >
+                                <img
+                                    :src="previewUrl"
+                                    alt="Selected photo preview"
+                                    :class="selectedTemplate ? 'h-full w-full object-cover' : 'max-h-80 w-full object-contain'"
+                                >
                                 <img
                                     v-if="selectedTemplate"
                                     :src="selectedTemplate.overlay_url"

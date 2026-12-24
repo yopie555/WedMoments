@@ -66,11 +66,15 @@ class TwibbonStudioTest extends TestCase
             ])
             ->assertCreated();
 
-        $photo = $event->photos()->findOrFail($upload->json('photo.id'));
+        $photo = $event->photos()->with(['storageObject', 'framedObject'])->findOrFail($upload->json('photo.id'));
         $this->assertSame($template->getKey(), $photo->template_id);
         $this->assertNotNull($photo->storage_object_id);
         $this->assertNotNull($photo->framed_object_id);
         $this->assertNotNull($photo->thumbnail_object_id);
+        $this->assertSame(800, $photo->storageObject->width);
+        $this->assertSame(600, $photo->storageObject->height);
+        $this->assertSame(1080, $photo->framedObject->width);
+        $this->assertSame(1080, $photo->framedObject->height);
 
         // Unpublishing blocks public overlay endpoint
         app(TemplateService::class)->setPublished($template, $owner, false);
