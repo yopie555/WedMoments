@@ -69,10 +69,12 @@ function topUpCredits() {
     });
 }
 
-function quickGrant(tenant, delta) {
+function quickAdjust(tenant, delta) {
     router.post(`/admin/tenants/${tenant.id}/credits`, {
         delta,
-        note: `Quick top-up +${delta} credit(s)`,
+        note: delta > 0
+            ? `Quick top-up +${delta} credit(s)`
+            : `Quick correction ${delta} credit(s)`,
     }, { preserveScroll: true });
 }
 
@@ -357,9 +359,9 @@ async function copyInviteUrl(invitation) {
         </div>
 
         <section class="mt-6 rounded-2xl border border-stone-200 bg-white p-6">
-            <h2 class="text-lg font-semibold text-stone-950">3. Top-Up Event Credits (Pay-Per-Event)</h2>
+            <h2 class="text-lg font-semibold text-stone-950">3. Top-Up / Adjust Event Credits (Pay-Per-Event)</h2>
             <p class="mt-1 text-xs text-stone-500">
-                Record paid event credit top-ups for partner WOs (1 credit = 1 activated event).
+                Record paid event credit top-ups (e.g. <code>+5</code>) or enter a negative number (e.g. <code>-1</code>, <code>-5</code>) to correct a mistake.
             </p>
 
             <form @submit.prevent="topUpCredits" class="mt-4 grid gap-3 sm:grid-cols-5">
@@ -527,18 +529,34 @@ async function copyInviteUrl(invitation) {
                                 <div v-if="tenant.owner?.email" class="text-xs text-stone-500">{{ tenant.owner.email }}</div>
                             </td>
                             <td class="py-3 pr-4">
-                                <div class="flex items-center gap-2">
-                                    <span class="font-bold text-stone-950">{{ tenant.event_credits }}</span>
+                                <div class="flex flex-wrap items-center gap-1.5">
+                                    <span class="min-w-6 font-bold text-stone-950">{{ tenant.event_credits }}</span>
                                     <button
                                         type="button"
-                                        @click="quickGrant(tenant, 1)"
+                                        :disabled="tenant.event_credits < 5"
+                                        @click="quickAdjust(tenant, -5)"
+                                        class="rounded-md border border-rose-200 bg-rose-50 px-2 py-0.5 text-xs font-semibold text-rose-800 hover:bg-rose-100 disabled:cursor-not-allowed disabled:opacity-40"
+                                    >
+                                        -5
+                                    </button>
+                                    <button
+                                        type="button"
+                                        :disabled="tenant.event_credits < 1"
+                                        @click="quickAdjust(tenant, -1)"
+                                        class="rounded-md border border-rose-200 bg-rose-50 px-2 py-0.5 text-xs font-semibold text-rose-800 hover:bg-rose-100 disabled:cursor-not-allowed disabled:opacity-40"
+                                    >
+                                        -1
+                                    </button>
+                                    <button
+                                        type="button"
+                                        @click="quickAdjust(tenant, 1)"
                                         class="rounded-md border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-xs font-semibold text-emerald-800 hover:bg-emerald-100"
                                     >
                                         +1
                                     </button>
                                     <button
                                         type="button"
-                                        @click="quickGrant(tenant, 5)"
+                                        @click="quickAdjust(tenant, 5)"
                                         class="rounded-md border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-xs font-semibold text-emerald-800 hover:bg-emerald-100"
                                     >
                                         +5
