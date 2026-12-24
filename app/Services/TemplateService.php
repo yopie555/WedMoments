@@ -31,27 +31,7 @@ class TemplateService
         ?UploadedFile $overlayFile = null,
         ?string $ipAddress = null,
     ): Template {
-        if ($overlayFile !== null) {
-            $pngBytes = @file_get_contents($overlayFile->getRealPath());
-            if ($pngBytes === false || $pngBytes === '') {
-                throw ValidationException::withMessages(['overlay' => 'Uploaded overlay file could not be read.']);
-            }
-            $info = @getimagesizefromstring($pngBytes);
-            if ($info === false || ($info['mime'] ?? '') !== 'image/png') {
-                throw ValidationException::withMessages(['overlay' => 'Twibbon overlay must be a valid PNG image with transparency.']);
-            }
-            $width = (int) $info[0];
-            $height = (int) $info[1];
-        } else {
-            $pngBytes = $this->generateStudioFramePng(
-                headline: (string) ($data['headline'] ?? $event->title),
-                dateLabel: (string) ($data['date_label'] ?? ($event->event_date?->format('d M Y') ?? 'WedMoments')),
-                borderColorHex: (string) ($data['primary_color'] ?? ($event->branding['primary_color'] ?? '#b45309')),
-                accentColorHex: (string) ($data['accent_color'] ?? ($event->branding['accent_color'] ?? '#fef3c7')),
-            );
-            $width = 1080;
-            $height = 1080;
-        }
+        [$pngBytes, $width, $height] = $this->resolveOverlayPng($event, $data, $overlayFile);
 
         return DB::transaction(function () use ($event, $actor, $data, $pngBytes, $width, $height, $ipAddress): Template {
             $isDefault = (bool) ($data['is_default'] ?? false);
@@ -82,13 +62,7 @@ class TemplateService
                 'name' => $data['name'],
                 'description' => $data['description'] ?? null,
                 'overlay_object_id' => $overlayObj->getKey(),
-                'config' => [
-                    'headline' => $data['headline'] ?? $event->title,
-                    'date_label' => $data['date_label'] ?? ($event->event_date?->format('d M Y') ?? ''),
-                    'primary_color' => $data['primary_color'] ?? ($event->branding['primary_color'] ?? '#b45309'),
-                    'accent_color' => $data['accent_color'] ?? ($event->branding['accent_color'] ?? '#fef3c7'),
-                    'typography' => $data['typography'] ?? 'serif',
-                ],
+                'config' => $this->buildConfig($event, $data),
                 'is_published' => $isPublished,
                 'is_default' => $isDefault,
                 'sort_order' => (int) ($event->templates()->max('sort_order') ?? 0) + 1,
@@ -111,6 +85,97 @@ class TemplateService
             );
 
             return $template->load('overlayObject');
+        });
+    }
+
+    /**
+     * @param  array<string, mixed>  $data
+     */
+    public function update(
+        Template $template,
+        User $actor,
+        array $data,
+        ?UploadedFile $overlayFile = null,
+        ?string $ipAddress = null,
+    ): Template {
+        $template->loadMissing('event', 'overlayObject');
+        $event = $template->event;
+
+        $oldOverlay = $template->overlayObject;
+        $newOverlayData = null;
+
+        if ($overlayFile !== null || (bool) ($data['regenerate_overlay'] ?? true)) {
+            $newOverlayData = $this->resolveOverlayPng($event, $data, $overlayFile);
+        }
+
+        return DB::transaction(function () use ($template, $event, $actor, $data, $oldOverlay, $newOverlayData, $ipAddress): Template {
+            $isPublished = array_key_exists('is_published', $data)
+                ? (bool) $data['is_published']
+                : $template->is_published;
+
+            $isDefault = array_key_exists('is_default', $data)
+                ? (bool) $data['is_default']
+                : $template->is_default;
+
+            if ($isDefault) {
+                Template::query()
+                    ->where('event_id', $event->getKey())
+                    ->where('id', '!=', $template->getKey())
+                    ->update(['is_default' => false]);
+            }
+
+            $overlayId = $template->overlay_object_id;
+
+            if ($newOverlayData !== null) {
+                [$pngBytes, $width, $height] = $newOverlayData;
+                $objectKey = sprintf(
+                    'events/%d/templates/overlay-%s.png',
+                    $event->getKey(),
+                    Str::ulid()->toBase32(),
+                );
+
+                $overlayObj = $this->storage->storeBytes(
+                    event: $event,
+                    objectKey: $objectKey,
+                    bytes: $pngBytes,
+                    mimeType: 'image/png',
+                    width: $width,
+                    height: $height,
+                );
+
+                $overlayId = $overlayObj->getKey();
+
+                TemplateAsset::query()->create([
+                    'template_id' => $template->getKey(),
+                    'type' => 'overlay_png',
+                    'storage_object_id' => $overlayObj->getKey(),
+                    'metadata' => ['width' => $width, 'height' => $height],
+                ]);
+            }
+
+            $template->update([
+                'name' => $data['name'],
+                'description' => $data['description'] ?? null,
+                'overlay_object_id' => $overlayId,
+                'config' => $this->buildConfig($event, $data),
+                'is_published' => $isPublished,
+                'is_default' => $isPublished ? $isDefault : false,
+            ]);
+
+            if ($newOverlayData !== null && $oldOverlay !== null && $oldOverlay->getKey() !== $overlayId) {
+                $this->storage->deleteQuietly($oldOverlay);
+            }
+
+            $this->auditLogs->record(
+                action: 'template.updated',
+                actor: $actor,
+                tenant: $event->tenant,
+                subject: $template,
+                metadata: ['event_id' => $event->getKey()],
+                ipAddress: $ipAddress,
+            );
+
+            return $template->fresh('overlayObject');
         });
     }
 
@@ -157,7 +222,59 @@ class TemplateService
     }
 
     /**
-     * Render a crisp 1080x1080 transparent PNG frame with corner borders and footer ribbon using GD.
+     * @param  array<string, mixed>  $data
+     * @return array{0: string, 1: int, 2: int}
+     */
+    private function resolveOverlayPng(Event $event, array $data, ?UploadedFile $overlayFile): array
+    {
+        if ($overlayFile !== null) {
+            $pngBytes = @file_get_contents($overlayFile->getRealPath());
+            if ($pngBytes === false || $pngBytes === '') {
+                throw ValidationException::withMessages(['overlay' => 'Uploaded overlay file could not be read.']);
+            }
+            $info = @getimagesizefromstring($pngBytes);
+            if ($info === false || ($info['mime'] ?? '') !== 'image/png') {
+                throw ValidationException::withMessages(['overlay' => 'Twibbon overlay must be a valid PNG image with transparency.']);
+            }
+
+            return [$pngBytes, (int) $info[0], (int) $info[1]];
+        }
+
+        $pngBytes = $this->generateStudioFramePng(
+            headline: (string) ($data['headline'] ?? $event->title),
+            dateLabel: (string) ($data['date_label'] ?? ($event->event_date?->format('d M Y') ?? 'WedMoments')),
+            borderColorHex: (string) ($data['primary_color'] ?? ($event->branding['primary_color'] ?? '#b45309')),
+            accentColorHex: (string) ($data['accent_color'] ?? ($event->branding['accent_color'] ?? '#fef3c7')),
+        );
+
+        return [$pngBytes, 1080, 1080];
+    }
+
+    /**
+     * @param  array<string, mixed>  $data
+     * @return array<string, mixed>
+     */
+    private function buildConfig(Event $event, array $data): array
+    {
+        return [
+            'mode' => $data['mode'] ?? 'studio',
+            'layout_style' => $data['layout_style'] ?? 'classic_border',
+            'headline' => $data['headline'] ?? $event->title,
+            'date_label' => $data['date_label'] ?? ($event->event_date?->format('d M Y') ?? ''),
+            'sub_label' => $data['sub_label'] ?? '',
+            'primary_color' => $data['primary_color'] ?? ($event->branding['primary_color'] ?? '#b45309'),
+            'accent_color' => $data['accent_color'] ?? ($event->branding['accent_color'] ?? '#fef3c7'),
+            'text_color' => $data['text_color'] ?? '#ffffff',
+            'typography' => $data['typography'] ?? 'serif',
+            'text_align' => $data['text_align'] ?? 'center',
+            'border_width' => (int) ($data['border_width'] ?? 22),
+            'banner_opacity' => (int) ($data['banner_opacity'] ?? 88),
+            'show_ornaments' => (bool) ($data['show_ornaments'] ?? true),
+        ];
+    }
+
+    /**
+     * Fallback 1080x1080 transparent PNG generator when no client canvas or PNG upload is supplied.
      */
     private function generateStudioFramePng(
         string $headline,
@@ -182,13 +299,11 @@ class TemplateService
         $bannerBg = imagecolorallocatealpha($img, $pr, $pg, $pb, 20);
         $white = imagecolorallocatealpha($img, 255, 255, 255, 0);
 
-        // Outer & inner decorative frame border
         imagesetthickness($img, 18);
         imagerectangle($img, 24, 24, $size - 25, $size - 25, $borderColor);
         imagesetthickness($img, 4);
         imagerectangle($img, 48, 48, $size - 49, $size - 49, $accentColor);
 
-        // Bottom ribbon
         imagefilledrectangle($img, 48, $size - 165, $size - 49, $size - 49, $bannerBg);
 
         $cleanHeadline = Str::limit(trim($headline), 42, '');

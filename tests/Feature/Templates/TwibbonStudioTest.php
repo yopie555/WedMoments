@@ -77,4 +77,54 @@ class TwibbonStudioTest extends TestCase
         $this->get("/e/{$event->slug}/templates/{$template->getKey()}/overlay")
             ->assertNotFound();
     }
+
+    public function test_owner_can_customize_existing_template_and_toggle_frame_requirement(): void
+    {
+        Storage::fake('local');
+
+        $owner = User::factory()->create();
+        $tenant = app(TenantProvisioningService::class)->createForOwner($owner, 'Studio Custom');
+        $event = app(EventService::class)->create($tenant, $owner, [
+            'title' => 'Lina & Reza',
+            'slug' => 'lina-reza',
+            'status' => EventStatus::Active->value,
+        ]);
+
+        $this->actingAs($owner)->post("/events/{$event->getKey()}/templates", [
+            'name' => 'Initial Frame',
+            'layout_style' => 'classic_border',
+            'headline' => 'Lina & Reza',
+            'primary_color' => '#b45309',
+            'accent_color' => '#fef3c7',
+            'is_published' => true,
+        ])->assertRedirect();
+
+        $template = $event->templates()->firstOrFail();
+
+        $this->actingAs($owner)->post("/events/{$event->getKey()}/templates/{$template->getKey()}", [
+            'name' => 'Polaroid Custom',
+            'layout_style' => 'polaroid',
+            'headline' => 'Lina & Reza Forever',
+            'sub_label' => '#LinaReza2026',
+            'typography' => 'script',
+            'text_align' => 'center',
+            'border_width' => 30,
+            'banner_opacity' => 95,
+            'show_ornaments' => false,
+            'is_published' => true,
+            'is_default' => true,
+        ])->assertRedirect();
+
+        $template->refresh();
+        $this->assertSame('Polaroid Custom', $template->name);
+        $this->assertSame('polaroid', $template->config['layout_style']);
+        $this->assertSame('#LinaReza2026', $template->config['sub_label']);
+        $this->assertTrue($template->is_default);
+
+        $this->actingAs($owner)->patch("/events/{$event->getKey()}/templates/frame-policy", [
+            'require_frame' => true,
+        ])->assertRedirect();
+
+        $this->assertTrue($event->setting->fresh()->require_frame);
+    }
 }

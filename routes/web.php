@@ -89,6 +89,8 @@ Route::middleware('auth')->group(function () {
 
         Route::get('/events/{event}/templates', [TemplateController::class, 'index'])->name('events.templates.index');
         Route::post('/events/{event}/templates', [TemplateController::class, 'store'])->name('events.templates.store');
+        Route::patch('/events/{event}/templates/frame-policy', [TemplateController::class, 'updateFramePolicy'])->name('events.templates.frame-policy');
+        Route::post('/events/{event}/templates/{template}', [TemplateController::class, 'update'])->name('events.templates.update');
         Route::patch('/events/{event}/templates/{template}/publish', [TemplateController::class, 'publish'])->name('events.templates.publish');
         Route::patch('/events/{event}/templates/{template}/default', [TemplateController::class, 'setDefault'])->name('events.templates.default');
         Route::delete('/events/{event}/templates/{template}', [TemplateController::class, 'destroy'])->name('events.templates.destroy');

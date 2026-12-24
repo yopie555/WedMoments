@@ -109,7 +109,7 @@ class GuestGalleryController extends Controller
         $this->authorizeApprovedPhoto($request, $event, $photo);
 
         $object = $photo->thumbnailObject ?? $photo->framedObject ?? $photo->storageObject;
-        abort_if($object === null, 404);
+        abort_if($object === null || ! $this->storage->exists($object->disk, $object->object_key), 404);
 
         return response($this->storage->getBytes($object), 200, [
             'Content-Type' => $object->mime_type,
@@ -125,7 +125,7 @@ class GuestGalleryController extends Controller
         $this->authorizeApprovedPhoto($request, $event, $photo);
 
         $object = $photo->framedObject ?? $photo->storageObject;
-        abort_if($object === null, 404);
+        abort_if($object === null || ! $this->storage->exists($object->disk, $object->object_key), 404);
 
         return response($this->storage->getBytes($object), 200, [
             'Content-Type' => $object->mime_type,
@@ -143,7 +143,7 @@ class GuestGalleryController extends Controller
         abort_unless($event->setting?->guest_download_enabled ?? true, 403, 'Guest photo downloads are disabled.');
 
         $object = $photo->framedObject ?? $photo->storageObject;
-        abort_if($object === null, 404);
+        abort_if($object === null || ! $this->storage->exists($object->disk, $object->object_key), 404);
 
         $guestSession = $this->sessions->resolveFromRequest($request, $event);
 

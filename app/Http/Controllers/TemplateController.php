@@ -23,6 +23,7 @@ class TemplateController extends Controller
     public function index(Event $event): Response
     {
         Gate::authorize('view', $event);
+        $event->load('setting');
 
         $templates = $event->templates()
             ->with('overlayObject')
@@ -35,7 +36,7 @@ class TemplateController extends Controller
                 'config' => $template->config ?? [],
                 'is_published' => $template->is_published,
                 'is_default' => $template->is_default,
-                'overlay_url' => route('events.templates.overlay', [$event, $template]),
+                'overlay_url' => route('events.templates.overlay', [$event, $template]).'?v='.($template->updated_at?->timestamp ?? 1),
             ]);
 
         return Inertia::render('Templates/Index', [
@@ -44,6 +45,7 @@ class TemplateController extends Controller
                 'title' => $event->title,
                 'slug' => $event->slug,
                 'subtitle' => $event->subtitle,
+                'venue_name' => $event->venue_name,
                 'event_date' => $event->event_date?->format('d M Y'),
                 'branding' => $event->branding ?? [],
                 'require_frame' => (bool) ($event->setting?->require_frame ?? false),
@@ -57,18 +59,7 @@ class TemplateController extends Controller
     {
         Gate::authorize('update', $event);
 
-        $validated = $request->validate([
-            'name' => ['required', 'string', 'max:120'],
-            'description' => ['nullable', 'string', 'max:255'],
-            'headline' => ['nullable', 'string', 'max:80'],
-            'date_label' => ['nullable', 'string', 'max:60'],
-            'primary_color' => ['nullable', 'regex:/^#[0-9A-Fa-f]{6}$/'],
-            'accent_color' => ['nullable', 'regex:/^#[0-9A-Fa-f]{6}$/'],
-            'typography' => ['nullable', 'in:serif,sans,mono'],
-            'is_published' => ['nullable', 'boolean'],
-            'is_default' => ['nullable', 'boolean'],
-            'overlay' => ['nullable', 'file', 'mimes:png', 'max:5120'],
-        ]);
+        $validated = $this->validateTemplatePayload($request);
 
         $this->templates->create(
             event: $event,
@@ -79,6 +70,45 @@ class TemplateController extends Controller
         );
 
         return back()->with('status', 'Twibbon template created.');
+    }
+
+    public function update(Request $request, Event $event, Template $template): RedirectResponse
+    {
+        Gate::authorize('update', $event);
+        abort_if($template->event_id !== $event->getKey(), 404);
+
+        $validated = $this->validateTemplatePayload($request, isUpdate: true);
+
+        $this->templates->update(
+            template: $template,
+            actor: $request->user(),
+            data: $validated,
+            overlayFile: $request->file('overlay'),
+            ipAddress: $request->ip(),
+        );
+
+        return back()->with('status', "Template \"{$template->name}\" updated.");
+    }
+
+    public function updateFramePolicy(Request $request, Event $event): RedirectResponse
+    {
+        Gate::authorize('update', $event);
+
+        $validated = $request->validate([
+            'require_frame' => ['required', 'boolean'],
+        ]);
+
+        $event->setting()->updateOrCreate(
+            ['event_id' => $event->getKey()],
+            ['require_frame' => (bool) $validated['require_frame']],
+        );
+
+        return back()->with(
+            'status',
+            $validated['require_frame']
+                ? 'Guests are now required to apply a frame before uploading.'
+                : 'Photo frame is now optional for guests.',
+        );
     }
 
     public function publish(Request $request, Event $event, Template $template): RedirectResponse
@@ -125,6 +155,10 @@ class TemplateController extends Controller
         Gate::authorize('view', $event);
         abort_if($template->event_id !== $event->getKey() || $template->overlayObject === null, 404);
 
+        if (! $this->storage->exists($template->overlayObject->disk, $template->overlayObject->object_key)) {
+            abort(404);
+        }
+
         $bytes = $this->storage->getBytes($template->overlayObject);
 
         return response($bytes, 200, [
@@ -140,7 +174,8 @@ class TemplateController extends Controller
         abort_if(
             $template->event_id !== $event->getKey()
             || ! $template->is_published
-            || $template->overlayObject === null,
+            || $template->overlayObject === null
+            || ! $this->storage->exists($template->overlayObject->disk, $template->overlayObject->object_key),
             404,
         );
 
@@ -149,6 +184,34 @@ class TemplateController extends Controller
         return response($bytes, 200, [
             'Content-Type' => 'image/png',
             'Cache-Control' => 'public, max-age=3600',
+        ]);
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    private function validateTemplatePayload(Request $request, bool $isUpdate = false): array
+    {
+        return $request->validate([
+            'name' => ['required', 'string', 'max:120'],
+            'description' => ['nullable', 'string', 'max:255'],
+            'mode' => ['nullable', 'in:studio,upload'],
+            'layout_style' => ['nullable', 'in:classic_border,polaroid,ribbon_bottom,double_banner,minimal_corners'],
+            'headline' => ['nullable', 'string', 'max:80'],
+            'date_label' => ['nullable', 'string', 'max:60'],
+            'sub_label' => ['nullable', 'string', 'max:80'],
+            'primary_color' => ['nullable', 'regex:/^#[0-9A-Fa-f]{6}$/'],
+            'accent_color' => ['nullable', 'regex:/^#[0-9A-Fa-f]{6}$/'],
+            'text_color' => ['nullable', 'regex:/^#[0-9A-Fa-f]{6}$/'],
+            'typography' => ['nullable', 'in:serif,sans,mono,script'],
+            'text_align' => ['nullable', 'in:left,center'],
+            'border_width' => ['nullable', 'integer', 'min:0', 'max:60'],
+            'banner_opacity' => ['nullable', 'integer', 'min:20', 'max:100'],
+            'show_ornaments' => ['nullable', 'boolean'],
+            'regenerate_overlay' => [$isUpdate ? 'nullable' : 'sometimes', 'boolean'],
+            'is_published' => ['nullable', 'boolean'],
+            'is_default' => ['nullable', 'boolean'],
+            'overlay' => ['nullable', 'file', 'mimes:png', 'max:5120'],
         ]);
     }
 }
