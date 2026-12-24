@@ -39,6 +39,7 @@ function submitSession() {
 
 // Camera & File Upload State
 const cameraActive = ref(false);
+const switchingCamera = ref(false);
 const cameraError = ref('');
 const facingMode = ref('environment');
 const cameraDialogRef = ref(null);
@@ -82,7 +83,11 @@ async function startCamera() {
 
     try {
         mediaStream = await navigator.mediaDevices.getUserMedia({
-            video: { facingMode: { ideal: facingMode.value } },
+            video: {
+                facingMode: { ideal: facingMode.value },
+                width: { ideal: 1920 },
+                height: { ideal: 1080 },
+            },
             audio: false,
         });
         cameraActive.value = true;
@@ -100,6 +105,8 @@ async function startCamera() {
     } catch {
         stopCamera();
         cameraError.value = 'Could not access the camera. Please grant camera permission or upload from your gallery.';
+    } finally {
+        switchingCamera.value = false;
     }
 }
 
@@ -113,12 +120,17 @@ function stopCameraTracks() {
 function stopCamera() {
     stopCameraTracks();
     cameraActive.value = false;
+    switchingCamera.value = false;
     if (cameraDialogRef.value?.open) {
         cameraDialogRef.value.close();
     }
 }
 
 function toggleCameraFacing() {
+    if (switchingCamera.value) {
+        return;
+    }
+    switchingCamera.value = true;
     facingMode.value = facingMode.value === 'environment' ? 'user' : 'environment';
     startCamera();
 }
@@ -215,6 +227,7 @@ function uploadPhoto() {
 
     const xhr = new XMLHttpRequest();
     xhr.open('POST', `/e/${props.event.slug}/uploads`, true);
+    xhr.timeout = 60000;
     xhr.withCredentials = true;
     xhr.setRequestHeader('Accept', 'application/json');
     xhr.setRequestHeader('X-Requested-With', 'XMLHttpRequest');
@@ -261,6 +274,11 @@ function uploadPhoto() {
     xhr.onerror = () => {
         uploading.value = false;
         uploadError.value = 'Network interrupted. Your quota was not consumed — tap Retry Upload.';
+    };
+
+    xhr.ontimeout = () => {
+        uploading.value = false;
+        uploadError.value = 'Upload timed out on slow connection. Your quota was not consumed — tap Retry Upload.';
     };
 
     xhr.send(body);
@@ -537,7 +555,7 @@ onBeforeUnmount(() => {
                                 >
 
                                 <!-- Top HUD -->
-                                <div class="absolute inset-x-0 top-0 flex items-center justify-between gap-3 bg-linear-to-b from-black/75 via-black/35 to-transparent px-4 pt-4 pb-8">
+                                <div class="absolute inset-x-0 top-0 flex items-center justify-between gap-3 bg-linear-to-b from-black/75 via-black/35 to-transparent px-4 pt-[max(1rem,env(safe-area-inset-top))] pb-8">
                                     <button
                                         type="button"
                                         autofocus
@@ -582,7 +600,7 @@ onBeforeUnmount(() => {
                             </div>
 
                             <!-- Bottom Native Shutter Controls -->
-                            <div class="flex items-center justify-between gap-4 bg-black px-6 pt-4 pb-6 sm:px-10">
+                            <div class="flex items-center justify-between gap-4 bg-black px-6 pt-4 pb-[max(1.5rem,env(safe-area-inset-bottom))] sm:px-10">
                                 <label
                                     for="gallery-file-input"
                                     @click="stopCamera"
@@ -602,9 +620,10 @@ onBeforeUnmount(() => {
 
                                 <button
                                     type="button"
+                                    :disabled="switchingCamera"
                                     @click="toggleCameraFacing"
                                     aria-label="Switch camera"
-                                    class="min-h-11 min-w-20 rounded-full border border-white/25 bg-white/10 px-4 py-2 text-xs font-semibold text-white hover:bg-white/20"
+                                    class="min-h-11 min-w-20 rounded-full border border-white/25 bg-white/10 px-4 py-2 text-xs font-semibold text-white hover:bg-white/20 disabled:opacity-50"
                                 >
                                     Flip
                                 </button>
