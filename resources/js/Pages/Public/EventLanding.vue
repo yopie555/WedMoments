@@ -1,6 +1,6 @@
 <script setup>
 import { Head, Link, useForm } from '@inertiajs/vue3';
-import { computed, onBeforeUnmount, ref } from 'vue';
+import { computed, nextTick, onBeforeUnmount, ref } from 'vue';
 
 const props = defineProps({
     event: { type: Object, required: true },
@@ -41,6 +41,7 @@ function submitSession() {
 const cameraActive = ref(false);
 const cameraError = ref('');
 const facingMode = ref('environment');
+const cameraDialogRef = ref(null);
 const videoRef = ref(null);
 const fileInputRef = ref(null);
 let mediaStream = null;
@@ -77,7 +78,7 @@ async function startCamera() {
         return;
     }
 
-    stopCamera();
+    stopCameraTracks();
 
     try {
         mediaStream = await navigator.mediaDevices.getUserMedia({
@@ -85,22 +86,36 @@ async function startCamera() {
             audio: false,
         });
         cameraActive.value = true;
+        await nextTick();
+
+        if (cameraDialogRef.value && !cameraDialogRef.value.open) {
+            cameraDialogRef.value.showModal();
+        }
+
         requestAnimationFrame(() => {
             if (videoRef.value) {
                 videoRef.value.srcObject = mediaStream;
             }
         });
     } catch {
+        stopCamera();
         cameraError.value = 'Could not access the camera. Please grant camera permission or upload from your gallery.';
     }
 }
 
-function stopCamera() {
+function stopCameraTracks() {
     if (mediaStream) {
         mediaStream.getTracks().forEach((track) => track.stop());
         mediaStream = null;
     }
+}
+
+function stopCamera() {
+    stopCameraTracks();
     cameraActive.value = false;
+    if (cameraDialogRef.value?.open) {
+        cameraDialogRef.value.close();
+    }
 }
 
 function toggleCameraFacing() {
@@ -118,6 +133,12 @@ function captureFromCamera() {
     canvas.width = video.videoWidth;
     canvas.height = video.videoHeight;
     const ctx = canvas.getContext('2d');
+
+    if (facingMode.value === 'user') {
+        ctx.translate(canvas.width, 0);
+        ctx.scale(-1, 1);
+    }
+
     ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
 
     canvas.toBlob(
@@ -487,26 +508,108 @@ onBeforeUnmount(() => {
                             {{ cameraError }}
                         </p>
 
-                        <!-- Live Camera Viewfinder -->
-                        <div v-if="cameraActive" class="overflow-hidden rounded-2xl border border-stone-300 bg-black">
-                            <video ref="videoRef" autoplay playsinline muted class="w-full max-h-96 object-cover"></video>
-                            <div class="flex items-center justify-between gap-2 bg-stone-950 p-3">
-                                <button
-                                    type="button"
-                                    @click="toggleCameraFacing"
-                                    class="min-h-11 rounded-lg border border-stone-700 px-3 py-2 text-xs font-semibold text-white"
+                        <!-- Fullscreen Native-Style Camera Viewfinder -->
+                        <dialog
+                            ref="cameraDialogRef"
+                            aria-labelledby="camera-dialog-title"
+                            class="fixed inset-0 m-0 h-dvh w-screen max-h-none max-w-none border-0 bg-black p-0 text-white backdrop:bg-black open:flex open:flex-col"
+                            @cancel.prevent="stopCamera"
+                        >
+                            <h1 id="camera-dialog-title" class="visually-hidden">
+                                Camera Viewfinder — {{ event.title }}
+                            </h1>
+
+                            <div class="relative flex-1 overflow-hidden bg-black">
+                                <video
+                                    ref="videoRef"
+                                    autoplay
+                                    playsinline
+                                    muted
+                                    class="h-full w-full object-cover"
+                                    :class="facingMode === 'user' ? '-scale-x-100' : ''"
+                                ></video>
+
+                                <img
+                                    v-if="selectedTemplate"
+                                    :src="selectedTemplate.overlay_url"
+                                    :alt="`${selectedTemplate.name} frame overlay`"
+                                    class="pointer-events-none absolute inset-0 h-full w-full object-contain"
                                 >
-                                    Flip Camera
-                                </button>
+
+                                <!-- Top HUD -->
+                                <div class="absolute inset-x-0 top-0 flex items-center justify-between gap-3 bg-linear-to-b from-black/75 via-black/35 to-transparent px-4 pt-4 pb-8">
+                                    <button
+                                        type="button"
+                                        autofocus
+                                        @click="stopCamera"
+                                        aria-label="Close camera"
+                                        class="min-h-11 inline-flex items-center gap-1.5 rounded-full bg-black/55 px-4 py-2 text-sm font-semibold text-white backdrop-blur-sm hover:bg-black/75"
+                                    >
+                                        <span aria-hidden="true">✕</span>
+                                        <span>Close</span>
+                                    </button>
+
+                                    <span class="rounded-full bg-black/55 px-3.5 py-1.5 text-xs font-semibold text-white backdrop-blur-sm">
+                                        {{ activeSession.remaining_quota }} left ({{ activeSession.photo_count }}/{{ activeSession.photo_limit }})
+                                    </span>
+                                </div>
+
+                                <!-- Optional frame pills inside camera -->
+                                <div
+                                    v-if="templates.length"
+                                    class="absolute inset-x-0 bottom-3 flex justify-center gap-2 overflow-x-auto px-4"
+                                >
+                                    <button
+                                        v-if="!guestPolicy.require_frame"
+                                        type="button"
+                                        @click="selectedTemplateId = null"
+                                        class="min-h-9 shrink-0 rounded-full px-3 py-1 text-xs font-semibold backdrop-blur-sm"
+                                        :class="selectedTemplateId === null ? 'bg-amber-600 text-white' : 'bg-black/55 text-white/90'"
+                                    >
+                                        No Frame
+                                    </button>
+                                    <button
+                                        v-for="tpl in templates"
+                                        :key="tpl.id"
+                                        type="button"
+                                        @click="selectedTemplateId = tpl.id"
+                                        class="min-h-9 shrink-0 rounded-full px-3 py-1 text-xs font-semibold backdrop-blur-sm"
+                                        :class="selectedTemplateId === tpl.id ? 'bg-amber-600 text-white' : 'bg-black/55 text-white/90'"
+                                    >
+                                        {{ tpl.name }}
+                                    </button>
+                                </div>
+                            </div>
+
+                            <!-- Bottom Native Shutter Controls -->
+                            <div class="flex items-center justify-between gap-4 bg-black px-6 pt-4 pb-6 sm:px-10">
+                                <label
+                                    for="gallery-file-input"
+                                    @click="stopCamera"
+                                    class="min-h-11 min-w-20 inline-flex cursor-pointer items-center justify-center rounded-full border border-white/25 bg-white/10 px-4 py-2 text-xs font-semibold text-white hover:bg-white/20"
+                                >
+                                    Gallery
+                                </label>
+
                                 <button
                                     type="button"
                                     @click="captureFromCamera"
-                                    class="min-h-11 rounded-xl bg-amber-600 px-5 py-2 text-sm font-semibold text-white hover:bg-amber-500"
+                                    aria-label="Take photo"
+                                    class="flex h-18 w-18 items-center justify-center rounded-full border-4 border-white bg-white/20 p-1 transition active:scale-95"
                                 >
-                                    Capture
+                                    <span class="h-full w-full rounded-full bg-white"></span>
+                                </button>
+
+                                <button
+                                    type="button"
+                                    @click="toggleCameraFacing"
+                                    aria-label="Switch camera"
+                                    class="min-h-11 min-w-20 rounded-full border border-white/25 bg-white/10 px-4 py-2 text-xs font-semibold text-white hover:bg-white/20"
+                                >
+                                    Flip
                                 </button>
                             </div>
-                        </div>
+                        </dialog>
 
                         <!-- Staged Photo Preview & Upload -->
                         <div v-if="previewUrl" class="rounded-2xl border border-stone-200 bg-stone-50 p-4 space-y-3">
@@ -573,6 +676,14 @@ onBeforeUnmount(() => {
                                     class="min-h-11 flex-1 rounded-xl bg-stone-900 px-4 py-2 text-sm font-semibold text-white hover:bg-stone-800 disabled:opacity-60"
                                 >
                                     {{ uploadError ? 'Retry Upload' : 'Confirm & Upload Photo' }}
+                                </button>
+                                <button
+                                    type="button"
+                                    :disabled="uploading"
+                                    @click="clearPreview(); startCamera();"
+                                    class="min-h-11 rounded-xl border border-stone-300 bg-white px-4 py-2 text-sm font-semibold text-stone-700 hover:bg-stone-100"
+                                >
+                                    Retake
                                 </button>
                                 <button
                                     type="button"

@@ -14,6 +14,15 @@
         outline: 2px solid #b45309;
         outline-offset: 2px;
     }
+
+    dialog:modal {
+        overscroll-behavior: contain;
+    }
+
+    dialog::backdrop {
+        overflow: hidden;
+        overscroll-behavior: contain;
+    }
 }
 
 .visually-hidden:where(:not(:focus-within, :active)) {
