@@ -1,0 +1,226 @@
+<?php
+
+namespace App\Services;
+
+use App\Models\Event;
+use App\Models\Template;
+use App\Models\TemplateAsset;
+use App\Models\User;
+use Illuminate\Http\UploadedFile;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
+use Illuminate\Validation\ValidationException;
+
+/**
+ * Manages event twibbon/frame templates, transparent PNG overlays, and publication defaults.
+ */
+class TemplateService
+{
+    public function __construct(
+        private readonly StorageService $storage,
+        private readonly AuditLogService $auditLogs,
+    ) {}
+
+    /**
+     * @param  array<string, mixed>  $data
+     */
+    public function create(
+        Event $event,
+        User $actor,
+        array $data,
+        ?UploadedFile $overlayFile = null,
+        ?string $ipAddress = null,
+    ): Template {
+        if ($overlayFile !== null) {
+            $pngBytes = @file_get_contents($overlayFile->getRealPath());
+            if ($pngBytes === false || $pngBytes === '') {
+                throw ValidationException::withMessages(['overlay' => 'Uploaded overlay file could not be read.']);
+            }
+            $info = @getimagesizefromstring($pngBytes);
+            if ($info === false || ($info['mime'] ?? '') !== 'image/png') {
+                throw ValidationException::withMessages(['overlay' => 'Twibbon overlay must be a valid PNG image with transparency.']);
+            }
+            $width = (int) $info[0];
+            $height = (int) $info[1];
+        } else {
+            $pngBytes = $this->generateStudioFramePng(
+                headline: (string) ($data['headline'] ?? $event->title),
+                dateLabel: (string) ($data['date_label'] ?? ($event->event_date?->format('d M Y') ?? 'WedMoments')),
+                borderColorHex: (string) ($data['primary_color'] ?? ($event->branding['primary_color'] ?? '#b45309')),
+                accentColorHex: (string) ($data['accent_color'] ?? ($event->branding['accent_color'] ?? '#fef3c7')),
+            );
+            $width = 1080;
+            $height = 1080;
+        }
+
+        return DB::transaction(function () use ($event, $actor, $data, $pngBytes, $width, $height, $ipAddress): Template {
+            $isDefault = (bool) ($data['is_default'] ?? false);
+            $isPublished = (bool) ($data['is_published'] ?? true);
+
+            if ($isDefault) {
+                $event->templates()->update(['is_default' => false]);
+            }
+
+            $objectKey = sprintf(
+                'events/%d/templates/overlay-%s.png',
+                $event->getKey(),
+                Str::ulid()->toBase32(),
+            );
+
+            $overlayObj = $this->storage->storeBytes(
+                event: $event,
+                objectKey: $objectKey,
+                bytes: $pngBytes,
+                mimeType: 'image/png',
+                width: $width,
+                height: $height,
+            );
+
+            $template = Template::query()->create([
+                'tenant_id' => $event->tenant_id,
+                'event_id' => $event->getKey(),
+                'name' => $data['name'],
+                'description' => $data['description'] ?? null,
+                'overlay_object_id' => $overlayObj->getKey(),
+                'config' => [
+                    'headline' => $data['headline'] ?? $event->title,
+                    'date_label' => $data['date_label'] ?? ($event->event_date?->format('d M Y') ?? ''),
+                    'primary_color' => $data['primary_color'] ?? ($event->branding['primary_color'] ?? '#b45309'),
+                    'accent_color' => $data['accent_color'] ?? ($event->branding['accent_color'] ?? '#fef3c7'),
+                    'typography' => $data['typography'] ?? 'serif',
+                ],
+                'is_published' => $isPublished,
+                'is_default' => $isDefault,
+                'sort_order' => (int) ($event->templates()->max('sort_order') ?? 0) + 1,
+            ]);
+
+            TemplateAsset::query()->create([
+                'template_id' => $template->getKey(),
+                'type' => 'overlay_png',
+                'storage_object_id' => $overlayObj->getKey(),
+                'metadata' => ['width' => $width, 'height' => $height],
+            ]);
+
+            $this->auditLogs->record(
+                action: 'template.created',
+                actor: $actor,
+                tenant: $event->tenant,
+                subject: $template,
+                metadata: ['event_id' => $event->getKey(), 'is_published' => $isPublished],
+                ipAddress: $ipAddress,
+            );
+
+            return $template->load('overlayObject');
+        });
+    }
+
+    public function setPublished(Template $template, User $actor, bool $published, ?string $ipAddress = null): Template
+    {
+        $template->update([
+            'is_published' => $published,
+            'is_default' => $published ? $template->is_default : false,
+        ]);
+
+        $this->auditLogs->record(
+            action: $published ? 'template.published' : 'template.unpublished',
+            actor: $actor,
+            tenant: $template->tenant,
+            subject: $template,
+            ipAddress: $ipAddress,
+        );
+
+        return $template->fresh();
+    }
+
+    public function setDefault(Template $template, User $actor, ?string $ipAddress = null): Template
+    {
+        return DB::transaction(function () use ($template, $actor, $ipAddress): Template {
+            Template::query()
+                ->where('event_id', $template->event_id)
+                ->update(['is_default' => false]);
+
+            $template->update([
+                'is_published' => true,
+                'is_default' => true,
+            ]);
+
+            $this->auditLogs->record(
+                action: 'template.set_default',
+                actor: $actor,
+                tenant: $template->tenant,
+                subject: $template,
+                ipAddress: $ipAddress,
+            );
+
+            return $template->fresh();
+        });
+    }
+
+    /**
+     * Render a crisp 1080x1080 transparent PNG frame with corner borders and footer ribbon using GD.
+     */
+    private function generateStudioFramePng(
+        string $headline,
+        string $dateLabel,
+        string $borderColorHex,
+        string $accentColorHex,
+    ): string {
+        $size = 1080;
+        $img = imagecreatetruecolor($size, $size);
+        imagealphablending($img, false);
+        imagesavealpha($img, true);
+
+        $transparent = imagecolorallocatealpha($img, 0, 0, 0, 127);
+        imagefill($img, 0, 0, $transparent);
+        imagealphablending($img, true);
+
+        [$pr, $pg, $pb] = $this->hexToRgb($borderColorHex);
+        [$ar, $ag, $ab] = $this->hexToRgb($accentColorHex);
+
+        $borderColor = imagecolorallocatealpha($img, $pr, $pg, $pb, 10);
+        $accentColor = imagecolorallocatealpha($img, $ar, $ag, $ab, 18);
+        $bannerBg = imagecolorallocatealpha($img, $pr, $pg, $pb, 20);
+        $white = imagecolorallocatealpha($img, 255, 255, 255, 0);
+
+        // Outer & inner decorative frame border
+        imagesetthickness($img, 18);
+        imagerectangle($img, 24, 24, $size - 25, $size - 25, $borderColor);
+        imagesetthickness($img, 4);
+        imagerectangle($img, 48, 48, $size - 49, $size - 49, $accentColor);
+
+        // Bottom ribbon
+        imagefilledrectangle($img, 48, $size - 165, $size - 49, $size - 49, $bannerBg);
+
+        $cleanHeadline = Str::limit(trim($headline), 42, '');
+        $cleanDate = Str::limit(trim($dateLabel), 32, '');
+
+        imagestring($img, 5, 84, $size - 135, $cleanHeadline, $white);
+        if ($cleanDate !== '') {
+            imagestring($img, 4, 84, $size - 98, $cleanDate, $accentColor);
+        }
+
+        ob_start();
+        imagepng($img);
+        $bytes = (string) ob_get_clean();
+        imagedestroy($img);
+
+        return $bytes;
+    }
+
+    /**
+     * @return array{0: int, 1: int, 2: int}
+     */
+    private function hexToRgb(string $hex): array
+    {
+        $hex = ltrim($hex, '#');
+        if (strlen($hex) !== 6) {
+            return [180, 83, 9];
+        }
+
+        return [
+            (int) hexdec(substr($hex, 0, 2)),
+            (int) hexdec(substr($hex, 2, 2)),
+            (int) hexdec(substr($hex, 4, 2)),
+        ];
+    }
+}

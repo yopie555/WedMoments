@@ -1,0 +1,108 @@
+<?php
+
+namespace App\Http\Controllers\Public;
+
+use App\Enums\GalleryVisibility;
+use App\Http\Controllers\Controller;
+use App\Models\Event;
+use App\Models\QrCode;
+use App\Services\GuestSessionService;
+use App\Services\QrCodeService;
+use Illuminate\Http\RedirectResponse;
+use Illuminate\Http\Request;
+use Inertia\Inertia;
+use Inertia\Response;
+
+class EventLandingController extends Controller
+{
+    public function __construct(
+        private readonly QrCodeService $qrCodes,
+        private readonly GuestSessionService $sessions,
+    ) {}
+
+    public function show(Request $request, string $slug): Response
+    {
+        $event = Event::query()
+            ->with('setting')
+            ->where('slug', $slug)
+            ->firstOrFail();
+
+        $setting = $event->setting;
+        $galleryVisibleToGuests = $setting !== null
+            && $setting->gallery_visibility !== GalleryVisibility::PrivateOwnerStaffOnly;
+
+        $guestSession = $this->sessions->resolveFromRequest($request, $event);
+        $sessionPhotos = $guestSession !== null
+            ? $guestSession->photos()
+                ->whereIn('status', ['approved', 'pending'])
+                ->latest('id')
+                ->limit(30)
+                ->get()
+                ->map(fn ($photo) => [
+                    'id' => $photo->getKey(),
+                    'guest_name' => $photo->guest_name,
+                    'status' => $photo->status->value,
+                    'captured_at' => $photo->captured_at?->setTimezone($event->timezone)->format('H:i'),
+                    'thumb_url' => route('events.public.session-photo.thumb', [$event->slug, $photo->getKey()]),
+                ])
+            : [];
+
+        return Inertia::render('Public/EventLanding', [
+            'event' => [
+                'title' => $event->title,
+                'slug' => $event->slug,
+                'subtitle' => $event->subtitle,
+                'description' => $event->description,
+                'venue_name' => $event->venue_name,
+                'event_date' => $event->event_date?->toDateString(),
+                'timezone' => $event->timezone,
+                'status' => $event->status->value,
+                'is_accepting_guests' => $event->isAcceptingGuests(),
+                'branding' => [
+                    'primary_color' => $event->branding['primary_color'] ?? '#b45309',
+                    'accent_color' => $event->branding['accent_color'] ?? '#fef3c7',
+                    'welcome_message' => $event->branding['welcome_message'] ?? 'Share your favorite moments with us.',
+                ],
+            ],
+            'guestPolicy' => [
+                'photo_limit_per_session' => $setting?->photo_limit_per_session ?? 10,
+                'gallery_accessible' => $galleryVisibleToGuests,
+                'gallery_visibility' => $setting?->gallery_visibility->value ?? GalleryVisibility::Public->value,
+                'guest_download_enabled' => $setting?->guest_download_enabled ?? true,
+                'live_gallery_enabled' => $setting?->live_gallery_enabled ?? true,
+                'require_consent' => $setting?->require_consent ?? true,
+                'consent_text' => $setting?->consent_text,
+                'requires_access_pin' => $setting?->hasAccessPin() ?? false,
+                'require_frame' => $setting?->require_frame ?? false,
+            ],
+            'guestSession' => $guestSession ? $this->sessions->present($guestSession) : null,
+            'sessionPhotos' => $sessionPhotos,
+            'templates' => $event->templates()
+                ->where('is_published', true)
+                ->orderByDesc('is_default')
+                ->orderBy('sort_order')
+                ->get()
+                ->map(fn ($template) => [
+                    'id' => $template->getKey(),
+                    'name' => $template->name,
+                    'is_default' => $template->is_default,
+                    'overlay_url' => route('events.public.templates.overlay', [$event->slug, $template->getKey()]),
+                ]),
+        ]);
+    }
+
+    public function qrRedirect(string $code): RedirectResponse
+    {
+        $qrCode = QrCode::query()
+            ->with('event')
+            ->where('code', $code)
+            ->where('is_active', true)
+            ->firstOrFail();
+
+        abort_if($qrCode->event === null, 404);
+
+        $this->qrCodes->recordScan($qrCode);
+
+        return redirect()->route('events.public.show', $qrCode->event->slug);
+    }
+}

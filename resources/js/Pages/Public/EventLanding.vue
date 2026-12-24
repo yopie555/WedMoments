@@ -1,0 +1,619 @@
+<script setup>
+import { Head, Link, useForm } from '@inertiajs/vue3';
+import { computed, onBeforeUnmount, ref } from 'vue';
+
+const props = defineProps({
+    event: { type: Object, required: true },
+    guestPolicy: { type: Object, required: true },
+    guestSession: { type: Object, default: null },
+    sessionPhotos: { type: Array, default: () => [] },
+    templates: { type: Array, default: () => [] },
+});
+
+const activeSession = ref(props.guestSession);
+const uploadedPhotos = ref([...props.sessionPhotos]);
+const defaultTpl = props.templates.find((t) => t.is_default) ?? (props.guestPolicy.require_frame ? props.templates[0] : null);
+const selectedTemplateId = ref(defaultTpl ? defaultTpl.id : null);
+const selectedTemplate = computed(() => props.templates.find((t) => t.id === selectedTemplateId.value) ?? null);
+
+// Guest name entry form
+const sessionForm = useForm({
+    guest_name: '',
+    access_pin: '',
+    consent: !props.guestPolicy.require_consent,
+});
+
+function submitSession() {
+    sessionForm.post(`/e/${props.event.slug}/sessions`, {
+        preserveScroll: true,
+        onSuccess: (page) => {
+            if (page.props.guestSession) {
+                activeSession.value = page.props.guestSession;
+            }
+            if (page.props.sessionPhotos) {
+                uploadedPhotos.value = page.props.sessionPhotos;
+            }
+        },
+    });
+}
+
+// Camera & File Upload State
+const cameraActive = ref(false);
+const cameraError = ref('');
+const facingMode = ref('environment');
+const videoRef = ref(null);
+const fileInputRef = ref(null);
+let mediaStream = null;
+
+const pendingFile = ref(null);
+const previewUrl = ref('');
+const pendingIdempotencyKey = ref('');
+const caption = ref('');
+const uploading = ref(false);
+const uploadProgress = ref(0);
+const uploadError = ref('');
+const uploadSuccess = ref('');
+
+const quotaPercent = computed(() => {
+    if (!activeSession.value || !activeSession.value.photo_limit) {
+        return 0;
+    }
+
+    return Math.min(100, Math.round((activeSession.value.photo_count / activeSession.value.photo_limit) * 100));
+});
+
+const isBlocked = computed(() => {
+    if (!activeSession.value) {
+        return false;
+    }
+
+    return !activeSession.value.can_upload;
+});
+
+async function startCamera() {
+    cameraError.value = '';
+    if (!navigator.mediaDevices?.getUserMedia) {
+        cameraError.value = 'Camera access is not supported in this browser. Please choose a photo from your gallery.';
+        return;
+    }
+
+    stopCamera();
+
+    try {
+        mediaStream = await navigator.mediaDevices.getUserMedia({
+            video: { facingMode: { ideal: facingMode.value } },
+            audio: false,
+        });
+        cameraActive.value = true;
+        requestAnimationFrame(() => {
+            if (videoRef.value) {
+                videoRef.value.srcObject = mediaStream;
+            }
+        });
+    } catch {
+        cameraError.value = 'Could not access the camera. Please grant camera permission or upload from your gallery.';
+    }
+}
+
+function stopCamera() {
+    if (mediaStream) {
+        mediaStream.getTracks().forEach((track) => track.stop());
+        mediaStream = null;
+    }
+    cameraActive.value = false;
+}
+
+function toggleCameraFacing() {
+    facingMode.value = facingMode.value === 'environment' ? 'user' : 'environment';
+    startCamera();
+}
+
+function captureFromCamera() {
+    const video = videoRef.value;
+    if (!video || !video.videoWidth || !video.videoHeight) {
+        return;
+    }
+
+    const canvas = document.createElement('canvas');
+    canvas.width = video.videoWidth;
+    canvas.height = video.videoHeight;
+    const ctx = canvas.getContext('2d');
+    ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+
+    canvas.toBlob(
+        (blob) => {
+            if (!blob) {
+                return;
+            }
+            const file = new File([blob], `camera-${Date.now()}.jpg`, { type: 'image/jpeg' });
+            stageFile(file);
+            stopCamera();
+        },
+        'image/jpeg',
+        0.92,
+    );
+}
+
+function onFilePicked(event) {
+    const file = event.target.files?.[0];
+    if (file) {
+        stageFile(file);
+    }
+}
+
+function stageFile(file) {
+    clearPreview();
+    pendingFile.value = file;
+    previewUrl.value = URL.createObjectURL(file);
+    pendingIdempotencyKey.value =
+        typeof crypto?.randomUUID === 'function'
+            ? crypto.randomUUID()
+            : `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+    uploadError.value = '';
+    uploadSuccess.value = '';
+}
+
+function clearPreview() {
+    if (previewUrl.value) {
+        URL.revokeObjectURL(previewUrl.value);
+    }
+    pendingFile.value = null;
+    previewUrl.value = '';
+    pendingIdempotencyKey.value = '';
+    caption.value = '';
+    uploadProgress.value = 0;
+    if (fileInputRef.value) {
+        fileInputRef.value.value = '';
+    }
+}
+
+function getXsrfToken() {
+    const match = document.cookie.match(/(?:^|; )XSRF-TOKEN=([^;]+)/);
+    return match ? decodeURIComponent(match[1]) : '';
+}
+
+function uploadPhoto() {
+    if (!pendingFile.value || uploading.value || isBlocked.value) {
+        return;
+    }
+
+    uploading.value = true;
+    uploadProgress.value = 0;
+    uploadError.value = '';
+    uploadSuccess.value = '';
+
+    const body = new FormData();
+    body.append('photo', pendingFile.value);
+    body.append('idempotency_key', pendingIdempotencyKey.value);
+    if (selectedTemplateId.value) {
+        body.append('template_id', String(selectedTemplateId.value));
+    }
+    if (caption.value.trim()) {
+        body.append('caption', caption.value.trim());
+    }
+
+    const xhr = new XMLHttpRequest();
+    xhr.open('POST', `/e/${props.event.slug}/uploads`, true);
+    xhr.withCredentials = true;
+    xhr.setRequestHeader('Accept', 'application/json');
+    xhr.setRequestHeader('X-Requested-With', 'XMLHttpRequest');
+    const xsrf = getXsrfToken();
+    if (xsrf) {
+        xhr.setRequestHeader('X-XSRF-TOKEN', xsrf);
+    }
+
+    xhr.upload.onprogress = (e) => {
+        if (e.lengthComputable) {
+            uploadProgress.value = Math.round((e.loaded / e.total) * 100);
+        }
+    };
+
+    xhr.onload = () => {
+        uploading.value = false;
+        try {
+            const payload = JSON.parse(xhr.responseText || '{}');
+            if (xhr.status >= 200 && xhr.status < 300) {
+                if (payload.session) {
+                    activeSession.value = payload.session;
+                }
+                if (payload.photo && !uploadedPhotos.value.some((p) => p.id === payload.photo.id)) {
+                    uploadedPhotos.value.unshift(payload.photo);
+                }
+                uploadSuccess.value = payload.duplicate
+                    ? 'Photo already recorded in your session.'
+                    : 'Photo uploaded successfully!';
+                clearPreview();
+                return;
+            }
+
+            const firstError =
+                payload.errors?.photo?.[0] ||
+                payload.errors?.session?.[0] ||
+                payload.message ||
+                'Upload failed. You can safely retry.';
+            uploadError.value = firstError;
+        } catch {
+            uploadError.value = 'Unexpected server response. Please retry.';
+        }
+    };
+
+    xhr.onerror = () => {
+        uploading.value = false;
+        uploadError.value = 'Network interrupted. Your quota was not consumed — tap Retry Upload.';
+    };
+
+    xhr.send(body);
+}
+
+onBeforeUnmount(() => {
+    stopCamera();
+    if (previewUrl.value) {
+        URL.revokeObjectURL(previewUrl.value);
+    }
+});
+</script>
+
+<template>
+    <Head :title="event.title" />
+    <div class="min-h-screen bg-stone-50 text-stone-900 flex flex-col">
+        <header class="border-b border-stone-200 bg-white">
+            <div class="mx-auto flex max-w-xl items-center justify-between px-4 py-3">
+                <span class="text-sm font-semibold tracking-tight text-stone-900">WedMoments</span>
+                <div class="flex items-center gap-2">
+                    <Link
+                        v-if="guestPolicy.gallery_accessible"
+                        :href="`/e/${event.slug}/gallery`"
+                        class="rounded-full border border-stone-300 bg-white px-3 py-1 text-xs font-semibold text-stone-800 hover:bg-stone-100"
+                    >
+                        View Gallery
+                    </Link>
+                    <span class="rounded-full bg-stone-100 px-3 py-1 text-xs font-medium text-stone-700">
+                        {{ event.timezone }}
+                    </span>
+                </div>
+            </div>
+        </header>
+
+        <main id="main-content" class="mx-auto flex w-full max-w-xl flex-1 flex-col px-4 py-6 sm:py-10">
+            <article class="rounded-3xl border border-stone-200 bg-white p-6 shadow-xs sm:p-8">
+                <div
+                    class="inline-flex items-center rounded-full px-3 py-1 text-xs font-semibold"
+                    :style="{
+                        backgroundColor: event.branding.accent_color,
+                        color: event.branding.primary_color,
+                    }"
+                >
+                    {{ event.event_date || 'Event Moment Booth' }}
+                </div>
+
+                <h1 class="mt-4 text-3xl font-bold tracking-tight text-stone-950">
+                    {{ event.title }}
+                </h1>
+                <p v-if="event.subtitle" class="mt-1 text-base font-medium text-stone-600">
+                    {{ event.subtitle }}
+                </p>
+                <p v-if="event.venue_name" class="mt-1 text-sm text-stone-500">
+                    {{ event.venue_name }}
+                </p>
+                <p class="mt-3 text-sm leading-relaxed text-stone-700">
+                    {{ event.branding.welcome_message }}
+                </p>
+
+                <div
+                    v-if="guestPolicy.gallery_accessible"
+                    class="mt-5 flex items-center justify-between gap-3 rounded-2xl border border-stone-200 bg-stone-50 p-3.5"
+                >
+                    <p class="text-xs text-stone-600">
+                        Browse & download approved event photos anytime without using your upload quota.
+                    </p>
+                    <Link
+                        :href="`/e/${event.slug}/gallery`"
+                        class="min-h-11 shrink-0 inline-flex items-center rounded-xl border border-stone-300 bg-white px-4 py-2 text-sm font-semibold text-stone-900 hover:bg-stone-100"
+                    >
+                        View Gallery
+                    </Link>
+                </div>
+
+                <!-- Event paused / draft / archived -->
+                <div
+                    v-if="!event.is_accepting_guests"
+                    role="status"
+                    class="mt-6 rounded-2xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900"
+                >
+                    This event is currently <strong>{{ event.status }}</strong> and is not accepting guest photo uploads right now.
+                </div>
+
+                <!-- Step 1: Mandatory Guest Name Form -->
+                <section v-else-if="!activeSession || activeSession.status === 'expired' || activeSession.status === 'revoked'" class="mt-6">
+                    <div
+                        v-if="activeSession?.status === 'expired'"
+                        role="alert"
+                        class="mb-4 rounded-2xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900"
+                    >
+                        Your previous upload session has expired. Enter your name to start a new session if permitted.
+                    </div>
+                    <div
+                        v-else-if="activeSession?.status === 'revoked'"
+                        role="alert"
+                        class="mb-4 rounded-2xl border border-rose-200 bg-rose-50 p-4 text-sm text-rose-900"
+                    >
+                        Your previous session was revoked by the organizer.
+                    </div>
+
+                    <form @submit.prevent="submitSession" class="space-y-4">
+                        <div>
+                            <label for="guest-name-input" class="block text-sm font-semibold text-stone-900">
+                                Your Name <span aria-hidden="true" class="text-rose-600">*</span>
+                            </label>
+                            <p id="guest-name-help" class="mt-0.5 text-xs text-stone-500">
+                                Required before taking or uploading photos (up to {{ guestPolicy.photo_limit_per_session }} photos per session).
+                            </p>
+                            <input
+                                id="guest-name-input"
+                                v-model="sessionForm.guest_name"
+                                name="guest_name"
+                                type="text"
+                                autocomplete="name"
+                                enterkeyhint="done"
+                                required
+                                :aria-invalid="Boolean(sessionForm.errors.guest_name)"
+                                :aria-describedby="sessionForm.errors.guest_name ? 'guest-name-error' : 'guest-name-help'"
+                                class="mt-1.5 min-h-12 w-full rounded-xl border border-stone-300 bg-white px-3.5 py-2.5 text-base text-stone-900"
+                            >
+                            <p v-if="sessionForm.errors.guest_name" id="guest-name-error" role="alert" class="mt-1 text-sm text-rose-700">
+                                {{ sessionForm.errors.guest_name }}
+                            </p>
+                        </div>
+
+                        <div v-if="guestPolicy.requires_access_pin">
+                            <label for="guest-pin-input" class="block text-sm font-semibold text-stone-900">
+                                Event PIN <span aria-hidden="true" class="text-rose-600">*</span>
+                            </label>
+                            <input
+                                id="guest-pin-input"
+                                v-model="sessionForm.access_pin"
+                                name="access_pin"
+                                type="password"
+                                inputmode="numeric"
+                                required
+                                :aria-invalid="Boolean(sessionForm.errors.access_pin)"
+                                :aria-describedby="sessionForm.errors.access_pin ? 'guest-pin-error' : undefined"
+                                class="mt-1.5 min-h-12 w-full rounded-xl border border-stone-300 bg-white px-3.5 py-2.5 text-base text-stone-900"
+                            >
+                            <p v-if="sessionForm.errors.access_pin" id="guest-pin-error" role="alert" class="mt-1 text-sm text-rose-700">
+                                {{ sessionForm.errors.access_pin }}
+                            </p>
+                        </div>
+
+                        <div v-if="guestPolicy.require_consent" class="rounded-xl border border-stone-200 bg-stone-50 p-3.5">
+                            <div class="flex items-start gap-2.5">
+                                <input
+                                    id="guest-consent"
+                                    v-model="sessionForm.consent"
+                                    name="consent"
+                                    type="checkbox"
+                                    required
+                                    class="mt-1 h-4 w-4 accent-amber-700"
+                                >
+                                <label for="guest-consent" class="text-xs leading-relaxed text-stone-700">
+                                    {{ guestPolicy.consent_text || 'I understand that accepted photos may be visible in the event gallery to the organizer and guests according to event privacy settings.' }}
+                                </label>
+                            </div>
+                            <p v-if="sessionForm.errors.consent" role="alert" class="mt-1 text-xs text-rose-700">
+                                {{ sessionForm.errors.consent }}
+                            </p>
+                        </div>
+
+                        <button
+                            type="submit"
+                            :disabled="sessionForm.processing"
+                            class="min-h-12 w-full rounded-xl px-5 py-3 text-base font-semibold text-white disabled:opacity-60"
+                            :style="{ backgroundColor: event.branding.primary_color }"
+                        >
+                            {{ sessionForm.processing ? 'Starting session...' : 'Continue to Camera & Upload' }}
+                        </button>
+                    </form>
+                </section>
+
+                <!-- Step 2: Active / Exhausted Guest Session -->
+                <section v-else class="mt-6 space-y-5">
+                    <div class="rounded-2xl border border-stone-200 bg-stone-50 p-4">
+                        <div class="flex items-center justify-between gap-2">
+                            <p class="text-sm font-semibold text-stone-900">
+                                Welcome, {{ activeSession.guest_name }}
+                            </p>
+                            <span class="rounded-full bg-white px-2.5 py-1 text-xs font-semibold text-stone-800 border border-stone-200">
+                                {{ activeSession.photo_count }} / {{ activeSession.photo_limit }} photos used
+                            </span>
+                        </div>
+                        <div class="mt-2.5 h-2 w-full overflow-hidden rounded-full bg-stone-200" aria-hidden="true">
+                            <div
+                                class="h-full transition-all duration-300"
+                                :style="{
+                                    width: `${quotaPercent}%`,
+                                    backgroundColor: isBlocked ? '#e11d48' : event.branding.primary_color,
+                                }"
+                            ></div>
+                        </div>
+                        <p class="mt-2 text-xs font-medium text-stone-700">
+                            <template v-if="activeSession.remaining_quota > 0">
+                                {{ activeSession.remaining_quota }} photo(s) remaining in this session.
+                            </template>
+                            <template v-else>
+                                0 photos remaining — quota exhausted.
+                            </template>
+                        </p>
+                    </div>
+
+                    <!-- Exhausted state -->
+                    <div
+                        v-if="activeSession.status === 'exhausted'"
+                        role="status"
+                        class="rounded-2xl border border-rose-200 bg-rose-50 p-4 text-sm text-rose-900"
+                    >
+                        You have used all {{ activeSession.photo_limit }} uploads in this session. Further uploads are blocked,
+                        but you can still view and download photos in the event gallery.
+                    </div>
+
+                    <!-- Camera & Upload Controls -->
+                    <div v-else class="space-y-4">
+                        <div class="grid gap-3 sm:grid-cols-2">
+                            <button
+                                type="button"
+                                @click="cameraActive ? stopCamera() : startCamera()"
+                                class="min-h-12 rounded-xl px-4 py-3 text-sm font-semibold text-white"
+                                :style="{ backgroundColor: event.branding.primary_color }"
+                            >
+                                {{ cameraActive ? 'Close Camera' : 'Take Photo' }}
+                            </button>
+
+                            <label
+                                for="gallery-file-input"
+                                class="min-h-12 inline-flex cursor-pointer items-center justify-center rounded-xl border border-stone-300 bg-white px-4 py-3 text-sm font-semibold text-stone-900 hover:bg-stone-100"
+                            >
+                                Upload from Gallery
+                            </label>
+                            <input
+                                id="gallery-file-input"
+                                ref="fileInputRef"
+                                type="file"
+                                accept="image/jpeg,image/png,image/webp"
+                                class="visually-hidden"
+                                @change="onFilePicked"
+                            >
+                        </div>
+
+                        <p v-if="cameraError" role="alert" class="text-xs text-rose-700">
+                            {{ cameraError }}
+                        </p>
+
+                        <!-- Live Camera Viewfinder -->
+                        <div v-if="cameraActive" class="overflow-hidden rounded-2xl border border-stone-300 bg-black">
+                            <video ref="videoRef" autoplay playsinline muted class="w-full max-h-96 object-cover"></video>
+                            <div class="flex items-center justify-between gap-2 bg-stone-950 p-3">
+                                <button
+                                    type="button"
+                                    @click="toggleCameraFacing"
+                                    class="min-h-11 rounded-lg border border-stone-700 px-3 py-2 text-xs font-semibold text-white"
+                                >
+                                    Flip Camera
+                                </button>
+                                <button
+                                    type="button"
+                                    @click="captureFromCamera"
+                                    class="min-h-11 rounded-xl bg-amber-600 px-5 py-2 text-sm font-semibold text-white hover:bg-amber-500"
+                                >
+                                    Capture
+                                </button>
+                            </div>
+                        </div>
+
+                        <!-- Staged Photo Preview & Upload -->
+                        <div v-if="previewUrl" class="rounded-2xl border border-stone-200 bg-stone-50 p-4 space-y-3">
+                            <div class="relative overflow-hidden rounded-xl bg-stone-900">
+                                <img :src="previewUrl" alt="Selected photo preview" class="max-h-80 w-full object-contain">
+                                <img
+                                    v-if="selectedTemplate"
+                                    :src="selectedTemplate.overlay_url"
+                                    :alt="`${selectedTemplate.name} frame overlay`"
+                                    class="pointer-events-none absolute inset-0 h-full w-full object-fill"
+                                >
+                            </div>
+
+                            <div v-if="templates.length">
+                                <p class="text-xs font-medium text-stone-700">
+                                    Frame / Twibbon {{ guestPolicy.require_frame ? '(Required)' : '(Optional)' }}
+                                </p>
+                                <div class="mt-2 flex flex-wrap gap-2">
+                                    <button
+                                        v-if="!guestPolicy.require_frame"
+                                        type="button"
+                                        @click="selectedTemplateId = null"
+                                        class="min-h-9 rounded-lg border px-3 py-1 text-xs font-semibold"
+                                        :class="selectedTemplateId === null ? 'border-amber-700 bg-amber-50 text-amber-900' : 'border-stone-300 bg-white text-stone-700'"
+                                    >
+                                        No Frame
+                                    </button>
+                                    <button
+                                        v-for="tpl in templates"
+                                        :key="tpl.id"
+                                        type="button"
+                                        @click="selectedTemplateId = tpl.id"
+                                        class="min-h-9 rounded-lg border px-3 py-1 text-xs font-semibold"
+                                        :class="selectedTemplateId === tpl.id ? 'border-amber-700 bg-amber-50 text-amber-900' : 'border-stone-300 bg-white text-stone-700'"
+                                    >
+                                        {{ tpl.name }}
+                                    </button>
+                                </div>
+                            </div>
+
+                            <div>
+                                <label for="photo-caption" class="block text-xs font-medium text-stone-700">
+                                    Optional caption
+                                </label>
+                                <input
+                                    id="photo-caption"
+                                    v-model="caption"
+                                    type="text"
+                                    maxlength="280"
+                                    class="mt-1 min-h-11 w-full rounded-xl border border-stone-300 bg-white px-3 py-2 text-sm text-stone-900"
+                                >
+                            </div>
+
+                            <div v-if="uploading" class="space-y-1">
+                                <progress :value="uploadProgress" max="100" class="w-full h-2"></progress>
+                                <p class="text-xs text-stone-600">Uploading... {{ uploadProgress }}%</p>
+                            </div>
+
+                            <div class="flex flex-wrap gap-2">
+                                <button
+                                    type="button"
+                                    :disabled="uploading"
+                                    @click="uploadPhoto"
+                                    class="min-h-11 flex-1 rounded-xl bg-stone-900 px-4 py-2 text-sm font-semibold text-white hover:bg-stone-800 disabled:opacity-60"
+                                >
+                                    {{ uploadError ? 'Retry Upload' : 'Confirm & Upload Photo' }}
+                                </button>
+                                <button
+                                    type="button"
+                                    :disabled="uploading"
+                                    @click="clearPreview"
+                                    class="min-h-11 rounded-xl border border-stone-300 bg-white px-4 py-2 text-sm font-semibold text-stone-700 hover:bg-stone-100"
+                                >
+                                    Cancel
+                                </button>
+                            </div>
+                        </div>
+                    </div>
+
+                    <div aria-live="polite" class="space-y-2">
+                        <p v-if="uploadSuccess" role="status" class="rounded-xl border border-emerald-200 bg-emerald-50 px-3.5 py-2.5 text-sm text-emerald-900">
+                            {{ uploadSuccess }}
+                        </p>
+                        <p v-if="uploadError" role="alert" class="rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-sm text-rose-900">
+                            {{ uploadError }}
+                        </p>
+                    </div>
+
+                    <!-- Session Uploads Grid -->
+                    <div v-if="uploadedPhotos.length" class="pt-2">
+                        <h2 class="text-sm font-semibold text-stone-900">Your Uploaded Photos</h2>
+                        <ul class="mt-3 grid grid-cols-3 gap-2">
+                            <li v-for="photo in uploadedPhotos" :key="photo.id" class="overflow-hidden rounded-xl border border-stone-200 bg-stone-100">
+                                <img
+                                    :src="photo.thumb_url"
+                                    :alt="`Photo uploaded by ${photo.guest_name}`"
+                                    class="aspect-square w-full object-cover"
+                                >
+                            </li>
+                        </ul>
+                    </div>
+                </section>
+            </article>
+        </main>
+
+        <footer class="py-5 text-center text-xs text-stone-500">
+            Powered by WedMoments — Every Moment Deserves to Be Remembered.
+        </footer>
+    </div>
+</template>
