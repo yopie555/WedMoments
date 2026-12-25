@@ -4,11 +4,13 @@ namespace App\Http\Controllers\Admin;
 
 use App\Enums\PlanCode;
 use App\Http\Controllers\Controller;
+use App\Models\CreditOrder;
 use App\Models\EventCreditTransaction;
 use App\Models\PartnerInvitation;
 use App\Models\Tenant;
 use App\Models\User;
 use App\Services\AuditLogService;
+use App\Services\CreditOrderService;
 use App\Services\EventCreditService;
 use App\Services\SubscriptionService;
 use App\Services\TenantProvisioningService;
@@ -27,6 +29,7 @@ class TenantDirectoryController extends Controller
         private readonly SubscriptionService $subscriptions,
         private readonly TenantProvisioningService $provisioning,
         private readonly EventCreditService $credits,
+        private readonly CreditOrderService $orders,
         private readonly AuditLogService $auditLogs,
     ) {}
 
@@ -100,12 +103,38 @@ class TenantDirectoryController extends Controller
                 'created_at' => $tx->created_at?->toIso8601String(),
             ]);
 
+        $creditOrders = CreditOrder::query()
+            ->with(['tenant:id,name', 'user:id,name,email'])
+            ->latest('id')
+            ->limit(25)
+            ->get()
+            ->map(fn (CreditOrder $order) => [
+                'id' => $order->getKey(),
+                'order_code' => $order->order_code,
+                'tenant_name' => $order->tenant?->name ?? '—',
+                'user_email' => $order->user?->email,
+                'credits' => $order->credits,
+                'amount_idr' => $order->amount_idr,
+                'status' => $order->status,
+                'payment_method' => $order->payment_method,
+                'note' => $order->note,
+                'created_at' => $order->created_at?->toIso8601String(),
+            ]);
+
         return Inertia::render('Admin/Tenants', [
             'tenants' => $tenants,
             'plans' => $this->subscriptions->catalog(),
             'invitations' => $invitations,
             'creditTransactions' => $creditTransactions,
+            'creditOrders' => $creditOrders,
         ]);
+    }
+
+    public function confirmOrder(Request $request, CreditOrder $creditOrder): RedirectResponse
+    {
+        $order = $this->orders->fulfill($creditOrder, $request->user(), ipAddress: $request->ip());
+
+        return back()->with('status', "Order {$order->order_code} confirmed paid (+{$order->credits} credits).");
     }
 
     public function createInvitation(Request $request): RedirectResponse

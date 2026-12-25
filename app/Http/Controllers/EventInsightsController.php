@@ -95,4 +95,39 @@ class EventInsightsController extends Controller
 
         return back()->with('status', "Session #{$guestSession->getKey()} revoked.");
     }
+
+    public function adjustQuota(Request $request, Event $event, GuestSession $guestSession): RedirectResponse
+    {
+        Gate::authorize('update', $event);
+        abort_if($guestSession->event_id !== $event->getKey(), 404);
+
+        $validated = $request->validate([
+            'photo_limit' => ['nullable', 'integer', 'min:1', 'max:200', 'required_without:add_quota'],
+            'add_quota' => ['nullable', 'integer', 'min:1', 'max:100', 'required_without:photo_limit'],
+        ]);
+
+        $newLimit = isset($validated['photo_limit'])
+            ? (int) $validated['photo_limit']
+            : min(200, (int) $guestSession->photo_limit + (int) $validated['add_quota']);
+
+        $updates = ['photo_limit' => $newLimit];
+        if ($guestSession->status === GuestSessionStatus::Exhausted && $guestSession->photo_count < $newLimit) {
+            $updates['status'] = GuestSessionStatus::Active->value;
+        } elseif ($guestSession->status === GuestSessionStatus::Active && $guestSession->photo_count >= $newLimit) {
+            $updates['status'] = GuestSessionStatus::Exhausted->value;
+        }
+
+        $guestSession->forceFill($updates)->save();
+
+        $this->auditLogs->record(
+            action: 'guest_session.quota_adjusted',
+            actor: $request->user(),
+            tenant: $event->tenant,
+            subject: $guestSession,
+            metadata: ['event_id' => $event->getKey(), 'new_limit' => $newLimit],
+            ipAddress: $request->ip(),
+        );
+
+        return back()->with('status', "Updated {$guestSession->guest_name} quota limit to {$newLimit} photos.");
+    }
 }

@@ -114,6 +114,36 @@ class OwnerGalleryController extends Controller
         return back()->with('status', 'Photo moderation status updated.');
     }
 
+    public function bulkModerate(Request $request, Event $event): RedirectResponse
+    {
+        Gate::authorize('view', $event);
+
+        $validated = $request->validate([
+            'photo_ids' => ['required', 'array', 'min:1', 'max:100'],
+            'photo_ids.*' => ['integer'],
+            'status' => ['required', Rule::in([PhotoStatus::Approved->value, PhotoStatus::Rejected->value, PhotoStatus::Deleted->value])],
+            'reason' => ['nullable', 'string', 'max:255'],
+        ]);
+
+        $targetStatus = PhotoStatus::from($validated['status']);
+        $photos = Photo::query()
+            ->where('event_id', $event->getKey())
+            ->whereIn('id', $validated['photo_ids'])
+            ->get();
+
+        foreach ($photos as $photo) {
+            $this->moderation->moderate(
+                photo: $photo,
+                moderator: $request->user(),
+                toStatus: $targetStatus,
+                reason: $validated['reason'] ?? null,
+                ipAddress: $request->ip(),
+            );
+        }
+
+        return back()->with('status', "Updated {$photos->count()} photo(s) to {$targetStatus->label()}.");
+    }
+
     public function image(Request $request, Event $event, Photo $photo): HttpResponse
     {
         Gate::authorize('view', $event);

@@ -8,6 +8,7 @@ const props = defineProps({
     plans: { type: Array, default: () => [] },
     invitations: { type: Array, default: () => [] },
     creditTransactions: { type: Array, default: () => [] },
+    creditOrders: { type: Array, default: () => [] },
 });
 
 const inviteForm = useForm({
@@ -77,6 +78,10 @@ function quickAdjust(tenant, delta) {
             ? `Quick top-up +${delta} credit(s)`
             : `Quick correction ${delta} credit(s)`,
     }, { preserveScroll: true });
+}
+
+function confirmOrder(order) {
+    router.post(`/admin/credit-orders/${order.id}/confirm`, {}, { preserveScroll: true });
 }
 
 function changeStatus(tenant, event) {
@@ -602,6 +607,61 @@ async function copyInviteUrl(invitation) {
                                     <option value="suspended">Suspended</option>
                                     <option value="archived">Archived</option>
                                 </select>
+                            </td>
+                        </tr>
+                    </tbody>
+                </table>
+            </div>
+        </section>
+
+        <section v-if="creditOrders.length > 0" class="mt-6 rounded-2xl border border-stone-200 bg-white p-6">
+            <h2 class="text-lg font-semibold text-stone-950">WO Credit Orders</h2>
+            <p class="mt-1 text-xs text-stone-500">
+                Approve bank transfers / QRIS confirmations from partner WOs to release their Event Credits.
+            </p>
+            <div class="mt-4 overflow-x-auto">
+                <table class="w-full text-left text-sm">
+                    <thead>
+                        <tr class="border-b border-stone-200 text-xs uppercase tracking-wider text-stone-500">
+                            <th scope="col" class="py-2 pr-4">Order Code</th>
+                            <th scope="col" class="py-2 pr-4">Workspace</th>
+                            <th scope="col" class="py-2 pr-4">Credits</th>
+                            <th scope="col" class="py-2 pr-4">Amount (IDR)</th>
+                            <th scope="col" class="py-2 pr-4">Status</th>
+                            <th scope="col" class="py-2">Action</th>
+                        </tr>
+                    </thead>
+                    <tbody class="divide-y divide-stone-100">
+                        <tr v-for="order in creditOrders" :key="order.id">
+                            <td class="py-2.5 pr-4 font-mono text-xs font-semibold text-stone-900">{{ order.order_code }}</td>
+                            <td class="py-2.5 pr-4 text-xs text-stone-700">
+                                <div class="font-medium text-stone-900">{{ order.tenant_name }}</div>
+                                <div v-if="order.user_email" class="text-stone-500">{{ order.user_email }}</div>
+                            </td>
+                            <td class="py-2.5 pr-4 font-semibold text-stone-900">+{{ order.credits }}</td>
+                            <td class="py-2.5 pr-4 text-stone-700">{{ formatIdr(order.amount_idr) }}</td>
+                            <td class="py-2.5 pr-4">
+                                <span
+                                    class="inline-flex rounded-full px-2.5 py-0.5 text-xs font-medium capitalize"
+                                    :class="{
+                                        'bg-emerald-100 text-emerald-800': order.status === 'paid',
+                                        'bg-amber-100 text-amber-900': order.status === 'pending',
+                                        'bg-stone-100 text-stone-600': order.status === 'cancelled' || order.status === 'expired',
+                                    }"
+                                >
+                                    {{ order.status }}
+                                </span>
+                            </td>
+                            <td class="py-2.5">
+                                <button
+                                    v-if="order.status === 'pending'"
+                                    type="button"
+                                    @click="confirmOrder(order)"
+                                    class="min-h-9 rounded-lg bg-emerald-700 px-3 py-1 text-xs font-semibold text-white hover:bg-emerald-800"
+                                >
+                                    Confirm Paid &amp; Credit
+                                </button>
+                                <span v-else class="text-xs text-stone-400">—</span>
                             </td>
                         </tr>
                     </tbody>

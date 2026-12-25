@@ -4,8 +4,10 @@ namespace App\Http\Controllers;
 
 use App\Enums\EventStatus;
 use App\Enums\PlanCode;
+use App\Models\CreditOrder;
 use App\Models\EventCreditTransaction;
 use App\Models\Tenant;
+use App\Services\CreditOrderService;
 use App\Services\SubscriptionService;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -18,6 +20,7 @@ class BillingController extends Controller
 {
     public function __construct(
         private readonly SubscriptionService $subscriptions,
+        private readonly CreditOrderService $orders,
     ) {}
 
     public function show(Request $request, Tenant $tenant): Response
@@ -45,6 +48,24 @@ class BillingController extends Controller
                 'created_at' => $tx->created_at?->toIso8601String(),
             ]);
 
+        $creditOrders = CreditOrder::query()
+            ->where('tenant_id', $tenant->getKey())
+            ->latest('id')
+            ->limit(20)
+            ->get()
+            ->map(fn (CreditOrder $order) => [
+                'id' => $order->getKey(),
+                'order_code' => $order->order_code,
+                'credits' => $order->credits,
+                'amount_idr' => $order->amount_idr,
+                'status' => $order->status,
+                'payment_method' => $order->payment_method,
+                'snap_redirect_url' => $order->snap_redirect_url,
+                'note' => $order->note,
+                'created_at' => $order->created_at?->toIso8601String(),
+                'paid_at' => $order->paid_at?->toIso8601String(),
+            ]);
+
         return Inertia::render('Tenants/Billing', [
             'tenant' => [
                 'id' => $tenant->getKey(),
@@ -65,9 +86,48 @@ class BillingController extends Controller
                 'storage_mb' => round($usedBytes / (1024 * 1024), 2),
             ],
             'creditTransactions' => $creditTransactions,
+            'creditOrders' => $creditOrders,
+            'creditBundles' => $this->orders->bundles(),
+            'gatewayConfigured' => $this->orders->gatewayConfigured(),
             'plans' => $this->subscriptions->catalog(),
             'canManageBilling' => (bool) $request->user()?->is_super_admin,
         ]);
+    }
+
+    public function createOrder(Request $request, Tenant $tenant): RedirectResponse
+    {
+        Gate::authorize('update', $tenant);
+
+        $validated = $request->validate([
+            'bundle_code' => ['required', 'string', 'max:32'],
+            'note' => ['nullable', 'string', 'max:255'],
+        ]);
+
+        $order = $this->orders->createOrder(
+            tenant: $tenant,
+            user: $request->user(),
+            bundleCode: $validated['bundle_code'],
+            note: $validated['note'] ?? null,
+            ipAddress: $request->ip(),
+        );
+
+        $message = $order->snap_redirect_url
+            ? "Order {$order->order_code} created. Click 'Pay Online' to complete payment."
+            : "Order {$order->order_code} created. Complete transfer and send code to the WedMoments owner for confirmation.";
+
+        return back()->with('status', $message);
+    }
+
+    public function cancelOrder(Request $request, Tenant $tenant, CreditOrder $creditOrder): RedirectResponse
+    {
+        Gate::authorize('update', $tenant);
+        abort_if($creditOrder->tenant_id !== $tenant->getKey(), 404);
+
+        if ($creditOrder->status === 'pending') {
+            $creditOrder->update(['status' => 'cancelled']);
+        }
+
+        return back()->with('status', "Order {$creditOrder->order_code} cancelled.");
     }
 
     public function changePlan(Request $request, Tenant $tenant): RedirectResponse

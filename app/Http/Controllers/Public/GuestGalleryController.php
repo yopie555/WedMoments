@@ -10,6 +10,7 @@ use App\Models\Event;
 use App\Models\Photo;
 use App\Services\GalleryService;
 use App\Services\GuestSessionService;
+use App\Services\QrCodeService;
 use App\Services\StorageService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
@@ -25,6 +26,7 @@ class GuestGalleryController extends Controller
         private readonly GalleryService $gallery,
         private readonly StorageService $storage,
         private readonly GuestSessionService $sessions,
+        private readonly QrCodeService $qrCodes,
     ) {}
 
     public function index(Request $request, string $slug): InertiaResponse
@@ -61,6 +63,47 @@ class GuestGalleryController extends Controller
             ],
             'filters' => $filters,
             'hourBuckets' => $requiresPinUnlock ? [] : $this->gallery->availableHourBuckets($event, true),
+            'photos' => $photos,
+        ]);
+    }
+
+    public function slideshow(Request $request, string $slug): InertiaResponse
+    {
+        $event = Event::query()->with(['setting', 'primaryQrCode'])->where('slug', $slug)->firstOrFail();
+        $this->authorizeGalleryAccess($request, $event);
+
+        $requiresPinUnlock = $this->requiresPinUnlock($request, $event);
+        $photos = $requiresPinUnlock
+            ? []
+            : $this->gallery->publicQuery($event, [])
+                ->limit(60)
+                ->get()
+                ->map(fn (Photo $photo) => $this->gallery->presentForGuest($event, $photo));
+
+        $qrTargetUrl = $event->primaryQrCode
+            ? route('qr.redirect', $event->primaryQrCode->code)
+            : route('events.public.show', $event->slug);
+
+        return Inertia::render('Public/EventSlideshow', [
+            'event' => [
+                'title' => $event->title,
+                'slug' => $event->slug,
+                'subtitle' => $event->subtitle,
+                'venue_name' => $event->venue_name,
+                'city' => $event->city,
+                'event_date' => $event->event_date?->format('d M Y'),
+                'timezone' => $event->timezone,
+                'branding' => [
+                    'primary_color' => $event->branding['primary_color'] ?? '#b45309',
+                    'accent_color' => $event->branding['accent_color'] ?? '#fef3c7',
+                ],
+            ],
+            'qrSvg' => $this->qrCodes->renderSvg($qrTargetUrl, 160),
+            'publicUrl' => $qrTargetUrl,
+            'policy' => [
+                'live_gallery_enabled' => $event->setting?->live_gallery_enabled ?? true,
+                'requires_pin_unlock' => $requiresPinUnlock,
+            ],
             'photos' => $photos,
         ]);
     }

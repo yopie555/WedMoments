@@ -86,6 +86,7 @@ class EventController extends Controller
                 'moderation_mode' => ModerationMode::AutoPublish->value,
                 'require_frame' => false,
                 'require_consent' => true,
+                'retention_days' => '',
                 'status' => $eventCredits > 0 ? EventStatus::Active->value : EventStatus::Draft->value,
             ],
             'options' => $this->formOptions(),
@@ -192,6 +193,7 @@ class EventController extends Controller
                 'require_consent' => $event->setting?->require_consent ?? true,
                 'consent_text' => $event->setting?->consent_text ?? '',
                 'has_access_pin' => $event->setting?->hasAccessPin() ?? false,
+                'retention_days' => $event->setting?->retention_days ?? '',
             ],
             'options' => $this->formOptions(),
         ]);
@@ -249,6 +251,33 @@ class EventController extends Controller
         return response($svg, 200, [
             'Content-Type' => 'image/svg+xml',
             'Content-Disposition' => "attachment; filename=\"wedmoments-{$event->slug}-qr.svg\"",
+        ]);
+    }
+
+    public function qrCard(Event $event): Response
+    {
+        Gate::authorize('view', $event);
+        $event->load('primaryQrCode');
+
+        $qrCode = $event->primaryQrCode;
+        $qrTargetUrl = $qrCode
+            ? route('qr.redirect', $qrCode->code)
+            : route('events.public.show', $event->slug);
+
+        return Inertia::render('Events/QrCard', [
+            'event' => [
+                'id' => $event->getKey(),
+                'title' => $event->title,
+                'slug' => $event->slug,
+                'subtitle' => $event->subtitle,
+                'venue_name' => $event->venue_name,
+                'city' => $event->city,
+                'event_date' => $event->event_date?->format('d M Y'),
+                'primary_color' => $event->branding['primary_color'] ?? '#b45309',
+                'accent_color' => $event->branding['accent_color'] ?? '#fef3c7',
+            ],
+            'qrTargetUrl' => $qrTargetUrl,
+            'qrSvg' => $this->qrCodes->renderSvg($qrTargetUrl, 420),
         ]);
     }
 

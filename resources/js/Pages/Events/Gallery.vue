@@ -1,6 +1,6 @@
 <script setup>
 import { Head, Link, router } from '@inertiajs/vue3';
-import { ref } from 'vue';
+import { computed, ref } from 'vue';
 import AppLayout from '../../Layouts/AppLayout.vue';
 
 const props = defineProps({
@@ -15,8 +15,15 @@ const q = ref(props.filters.q || '');
 const status = ref(props.filters.status || 'all');
 const hourBucket = ref(props.filters.hour_bucket || '');
 const templateId = ref(props.filters.template_id || '');
+const selectedIds = ref([]);
+
+const allVisibleSelected = computed(() => {
+    const visible = props.photos.data ?? [];
+    return visible.length > 0 && visible.every((p) => selectedIds.value.includes(p.id));
+});
 
 function applyFilters() {
+    selectedIds.value = [];
     router.get(`/events/${props.event.id}/gallery`, {
         q: q.value || undefined,
         status: status.value !== 'all' ? status.value : undefined,
@@ -30,6 +37,36 @@ function setStatus(photo, nextStatus) {
         status: nextStatus,
     }, { preserveScroll: true });
 }
+
+function toggleSelectAll() {
+    if (allVisibleSelected.value) {
+        selectedIds.value = [];
+    } else {
+        selectedIds.value = (props.photos.data ?? []).map((p) => p.id);
+    }
+}
+
+function togglePhoto(photoId) {
+    if (selectedIds.value.includes(photoId)) {
+        selectedIds.value = selectedIds.value.filter((id) => id !== photoId);
+    } else {
+        selectedIds.value = [...selectedIds.value, photoId];
+    }
+}
+
+function bulkAction(nextStatus) {
+    if (selectedIds.value.length === 0) return;
+
+    router.post(`/events/${props.event.id}/photos/bulk-moderate`, {
+        photo_ids: selectedIds.value,
+        status: nextStatus,
+    }, {
+        preserveScroll: true,
+        onSuccess: () => {
+            selectedIds.value = [];
+        },
+    });
+}
 </script>
 
 <template>
@@ -37,7 +74,7 @@ function setStatus(photo, nextStatus) {
     <AppLayout>
         <div class="flex flex-wrap items-center justify-between gap-4">
             <div>
-                <h1 class="text-2xl font-bold tracking-tight text-stone-950">Gallery & Moderation</h1>
+                <h1 class="text-2xl font-bold tracking-tight text-stone-950">Gallery &amp; Moderation</h1>
                 <p class="mt-1 text-sm text-stone-600">
                     {{ event.title }} · Timezone: {{ event.timezone }}
                 </p>
@@ -47,7 +84,7 @@ function setStatus(photo, nextStatus) {
             </Link>
         </div>
 
-        <search class="mt-6 rounded-2xl border border-stone-200 bg-white p-4">
+        <search class="mt-6 block rounded-2xl border border-stone-200 bg-white p-4">
             <form @submit.prevent="applyFilters" class="grid gap-3 sm:grid-cols-5">
                 <div>
                     <label for="mod-q" class="block text-xs font-medium text-stone-700">Guest name</label>
@@ -84,8 +121,60 @@ function setStatus(photo, nextStatus) {
             </form>
         </search>
 
-        <section v-if="photos.data.length" class="mt-6 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-            <article v-for="photo in photos.data" :key="photo.id" class="overflow-hidden rounded-2xl border border-stone-200 bg-white flex flex-col">
+        <div v-if="photos.data.length" class="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-stone-200 bg-white px-4 py-3">
+            <div class="flex items-center gap-3 text-xs">
+                <button
+                    type="button"
+                    @click="toggleSelectAll"
+                    class="min-h-9 rounded-lg border border-stone-300 px-3 py-1 font-semibold text-stone-800 hover:bg-stone-100"
+                >
+                    {{ allVisibleSelected ? 'Clear All' : `Select All (${photos.data.length})` }}
+                </button>
+                <span class="font-medium text-stone-600">{{ selectedIds.length }} selected</span>
+            </div>
+
+            <div v-if="selectedIds.length > 0" class="flex flex-wrap items-center gap-2">
+                <button
+                    type="button"
+                    @click="bulkAction('approved')"
+                    class="min-h-9 rounded-lg bg-emerald-700 px-3 py-1 text-xs font-semibold text-white hover:bg-emerald-800"
+                >
+                    Approve Selected
+                </button>
+                <button
+                    type="button"
+                    @click="bulkAction('rejected')"
+                    class="min-h-9 rounded-lg border border-amber-300 bg-amber-50 px-3 py-1 text-xs font-semibold text-amber-900 hover:bg-amber-100"
+                >
+                    Reject Selected
+                </button>
+                <button
+                    type="button"
+                    @click="bulkAction('deleted')"
+                    class="min-h-9 rounded-lg bg-rose-700 px-3 py-1 text-xs font-semibold text-white hover:bg-rose-800"
+                >
+                    Delete Selected ({{ selectedIds.length }})
+                </button>
+            </div>
+        </div>
+
+        <section v-if="photos.data.length" class="mt-4 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+            <article
+                v-for="photo in photos.data"
+                :key="photo.id"
+                class="relative overflow-hidden rounded-2xl border bg-white flex flex-col"
+                :class="selectedIds.includes(photo.id) ? 'border-amber-700 ring-2 ring-amber-700/30' : 'border-stone-200'"
+            >
+                <label class="absolute left-2.5 top-2.5 z-10 inline-flex h-7 w-7 cursor-pointer items-center justify-center rounded-lg bg-white/95 shadow-sm border border-stone-300">
+                    <input
+                        type="checkbox"
+                        :checked="selectedIds.includes(photo.id)"
+                        @change="togglePhoto(photo.id)"
+                        :aria-label="`Select photo by ${photo.guest_name}`"
+                        class="h-4 w-4 accent-amber-700"
+                    >
+                </label>
+
                 <a :href="photo.full_url" target="_blank" rel="noopener noreferrer">
                     <img :src="photo.thumb_url" :alt="`Photo by ${photo.guest_name}`" class="aspect-square w-full object-cover">
                 </a>

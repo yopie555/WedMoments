@@ -78,6 +78,9 @@ class EventService
                 'access_pin_hash' => filled($data['access_pin'] ?? null)
                     ? Hash::make((string) $data['access_pin'])
                     : null,
+                'retention_days' => filled($data['retention_days'] ?? null)
+                    ? (int) $data['retention_days']
+                    : null,
             ]);
 
             $this->qrCodes->createForEvent($event);
@@ -143,6 +146,9 @@ class EventService
                 'require_frame' => (bool) ($data['require_frame'] ?? false),
                 'require_consent' => (bool) ($data['require_consent'] ?? true),
                 'consent_text' => $data['consent_text'] ?? null,
+                'retention_days' => filled($data['retention_days'] ?? null)
+                    ? (int) $data['retention_days']
+                    : null,
             ];
 
             if (! empty($data['clear_access_pin'])) {

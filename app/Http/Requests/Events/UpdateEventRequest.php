@@ -48,6 +48,7 @@ class UpdateEventRequest extends FormRequest
             'consent_text' => ['nullable', 'string', 'max:1000'],
             'access_pin' => ['nullable', 'string', 'min:4', 'max:12'],
             'clear_access_pin' => ['nullable', 'boolean'],
+            'retention_days' => ['nullable', 'integer', 'min:1', 'max:3650'],
         ];
     }
 }

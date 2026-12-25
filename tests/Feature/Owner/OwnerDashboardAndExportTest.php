@@ -4,6 +4,7 @@ namespace Tests\Feature\Owner;
 
 use App\Enums\EventStatus;
 use App\Enums\GuestSessionStatus;
+use App\Enums\PhotoStatus;
 use App\Enums\PlanCode;
 use App\Jobs\ExportEventAlbum;
 use App\Models\AlbumExport;
@@ -118,5 +119,49 @@ class OwnerDashboardAndExportTest extends TestCase
             ->assertSessionHas('status');
 
         $this->assertDatabaseHas('users', ['email' => 'staff-candidate@example.com']);
+    }
+
+    public function test_owner_can_adjust_guest_session_quota_and_retention_cleanup_purges_old_photos(): void
+    {
+        Storage::fake('local');
+
+        $owner = User::factory()->create();
+        $tenant = app(TenantProvisioningService::class)->createForOwner($owner, 'Retention Host', PlanCode::Premium);
+        $event = app(EventService::class)->create($tenant, $owner, [
+            'title' => 'Old Retention Event',
+            'slug' => 'old-retention-event',
+            'event_date' => now()->subDays(45)->toDateString(),
+            'photo_limit_per_session' => 1,
+            'retention_days' => 30,
+            'status' => EventStatus::Active->value,
+        ]);
+
+        $start = $this->postJson("/e/{$event->slug}/sessions", ['guest_name' => 'Keluarga VIP', 'consent' => true])->assertCreated();
+        $token = $start->getCookie(app(GuestSessionService::class)->cookieNameForEvent($event))->getValue();
+
+        $this->withHeader('X-Guest-Session-Token', $token)
+            ->postJson("/e/{$event->slug}/uploads", [
+                'photo' => UploadedFile::fake()->image('vip1.jpg', 400, 400),
+                'idempotency_key' => 'vip-1',
+            ])->assertCreated();
+
+        $session = GuestSession::query()->findOrFail($start->json('session.id'));
+        $this->assertSame('exhausted', $session->status->value);
+
+        // Owner grants +5 bonus quota -> session becomes active with limit 6
+        $this->actingAs($owner)
+            ->patch("/events/{$event->getKey()}/sessions/{$session->getKey()}/quota", ['add_quota' => 5])
+            ->assertRedirect();
+
+        $session->refresh();
+        $this->assertSame(6, $session->photo_limit);
+        $this->assertSame('active', $session->status->value);
+
+        // Scheduled retention cleanup purges old photos & archives the expired event
+        $this->artisan('wedmoments:cleanup-expired')->assertSuccessful();
+
+        $this->assertSame(0, $event->photos()->where('status', '!=', PhotoStatus::Deleted->value)->count());
+        $this->assertSame(0, $event->storageObjects()->count());
+        $this->assertSame(EventStatus::Archived, $event->fresh()->status);
     }
 }

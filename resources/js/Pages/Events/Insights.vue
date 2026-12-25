@@ -25,6 +25,12 @@ function revokeSession(session) {
     router.patch(`/events/${props.event.id}/sessions/${session.id}/revoke`, {}, { preserveScroll: true });
 }
 
+function addBonusQuota(session, amount = 5) {
+    router.patch(`/events/${props.event.id}/sessions/${session.id}/quota`, {
+        add_quota: amount,
+    }, { preserveScroll: true });
+}
+
 function requestExport() {
     router.post(`/events/${props.event.id}/exports`, {}, { preserveScroll: true });
 }
@@ -166,14 +172,24 @@ function requestExport() {
                             <td class="py-3 pr-4 text-stone-700">{{ s.status_label }}</td>
                             <td class="py-3 pr-4 text-xs text-stone-500">{{ s.last_activity_at }}</td>
                             <td class="py-3">
-                                <button
-                                    v-if="canUpdate && s.status !== 'revoked'"
-                                    type="button"
-                                    @click="revokeSession(s)"
-                                    class="min-h-8 rounded-lg border border-rose-200 px-2.5 py-1 text-xs font-semibold text-rose-700 hover:bg-rose-50"
-                                >
-                                    Revoke
-                                </button>
+                                <div v-if="canUpdate" class="flex flex-wrap items-center gap-1.5">
+                                    <button
+                                        v-if="s.status !== 'revoked'"
+                                        type="button"
+                                        @click="addBonusQuota(s, 5)"
+                                        class="min-h-8 rounded-lg border border-emerald-200 bg-emerald-50 px-2.5 py-1 text-xs font-semibold text-emerald-800 hover:bg-emerald-100"
+                                    >
+                                        +5 Quota
+                                    </button>
+                                    <button
+                                        v-if="s.status !== 'revoked'"
+                                        type="button"
+                                        @click="revokeSession(s)"
+                                        class="min-h-8 rounded-lg border border-rose-200 px-2.5 py-1 text-xs font-semibold text-rose-700 hover:bg-rose-50"
+                                    >
+                                        Revoke
+                                    </button>
+                                </div>
                             </td>
                         </tr>
                     </tbody>

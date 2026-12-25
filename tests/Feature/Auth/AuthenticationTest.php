@@ -145,4 +145,51 @@ class AuthenticationTest extends TestCase
 
         $this->assertGuest();
     }
+
+    public function test_authenticated_user_can_update_profile_and_password(): void
+    {
+        $user = User::factory()->create([
+            'name' => 'Old Name',
+            'email' => 'old@example.com',
+            'password' => 'OldSecret123!',
+        ]);
+
+        $this->actingAs($user)->get('/account')->assertOk();
+
+        $this->actingAs($user)
+            ->patch('/account/profile', [
+                'name' => 'New Master Name',
+                'email' => 'newmaster@example.com',
+            ])
+            ->assertRedirect();
+
+        $this->assertDatabaseHas('users', [
+            'id' => $user->getKey(),
+            'name' => 'New Master Name',
+            'email' => 'newmaster@example.com',
+        ]);
+
+        $this->actingAs($user)
+            ->patch('/account/password', [
+                'current_password' => 'WrongPass123!',
+                'password' => 'NewSecret123!',
+                'password_confirmation' => 'NewSecret123!',
+            ])
+            ->assertSessionHasErrors('current_password');
+
+        $this->actingAs($user)
+            ->patch('/account/password', [
+                'current_password' => 'OldSecret123!',
+                'password' => 'NewSecret123!',
+                'password_confirmation' => 'NewSecret123!',
+            ])
+            ->assertRedirect();
+
+        $this->post('/logout');
+        $this->post('/login', [
+            'email' => 'newmaster@example.com',
+            'password' => 'NewSecret123!',
+        ])->assertRedirect('/dashboard');
+        $this->assertAuthenticatedAs($user);
+    }
 }

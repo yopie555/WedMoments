@@ -34,6 +34,7 @@ const form = useForm({
     consent_text: props.event.consent_text,
     access_pin: '',
     clear_access_pin: false,
+    retention_days: props.event.retention_days ?? '',
 });
 
 function submit() {

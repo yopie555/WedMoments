@@ -49,6 +49,7 @@ class StoreEventRequest extends FormRequest
             'require_consent' => ['nullable', 'boolean'],
             'consent_text' => ['nullable', 'string', 'max:1000'],
             'access_pin' => ['nullable', 'string', 'min:4', 'max:12'],
+            'retention_days' => ['nullable', 'integer', 'min:1', 'max:3650'],
         ];
     }
 }

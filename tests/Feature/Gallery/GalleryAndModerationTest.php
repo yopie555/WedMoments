@@ -280,4 +280,60 @@ class GalleryAndModerationTest extends TestCase
 
         $this->assertSame(1, $session->fresh()->photo_count);
     }
+
+    public function test_owner_can_bulk_moderate_and_delete_photos_and_render_tv_slideshow_and_qr_card(): void
+    {
+        Storage::fake('local');
+
+        $owner = User::factory()->create();
+        $tenant = app(TenantProvisioningService::class)->createForOwner($owner, 'Bulk Host', PlanCode::Premium);
+        $event = app(EventService::class)->create($tenant, $owner, [
+            'title' => 'Bulk & Slideshow Event',
+            'slug' => 'bulk-slideshow-event',
+            'city' => 'Bandung',
+            'status' => EventStatus::Active->value,
+        ]);
+
+        $start = $this->postJson("/e/{$event->slug}/sessions", ['guest_name' => 'Rani', 'consent' => true])->assertCreated();
+        $token = $start->getCookie(app(GuestSessionService::class)->cookieNameForEvent($event))->getValue();
+
+        $up1 = $this->withHeader('X-Guest-Session-Token', $token)
+            ->postJson("/e/{$event->slug}/uploads", [
+                'photo' => UploadedFile::fake()->image('b1.jpg', 400, 400),
+                'idempotency_key' => 'bulk-1',
+            ])->assertCreated();
+
+        $up2 = $this->withHeader('X-Guest-Session-Token', $token)
+            ->postJson("/e/{$event->slug}/uploads", [
+                'photo' => UploadedFile::fake()->image('b2.jpg', 400, 400),
+                'idempotency_key' => 'bulk-2',
+            ])->assertCreated();
+
+        // TV Live Slideshow & Printable QR Card render
+        $this->get("/e/{$event->slug}/slideshow")
+            ->assertOk()
+            ->assertInertia(fn ($page) => $page
+                ->component('Public/EventSlideshow')
+                ->has('photos', 2)
+            );
+
+        $this->actingAs($owner)
+            ->get("/events/{$event->getKey()}/qr-card")
+            ->assertOk()
+            ->assertInertia(fn ($page) => $page
+                ->component('Events/QrCard')
+                ->where('event.city', 'Bandung')
+            );
+
+        // Bulk delete restores quota to 0
+        $this->actingAs($owner)
+            ->post("/events/{$event->getKey()}/photos/bulk-moderate", [
+                'photo_ids' => [$up1->json('photo.id'), $up2->json('photo.id')],
+                'status' => PhotoStatus::Deleted->value,
+            ])
+            ->assertRedirect();
+
+        $session = GuestSession::query()->findOrFail($start->json('session.id'));
+        $this->assertSame(0, $session->photo_count);
+    }
 }

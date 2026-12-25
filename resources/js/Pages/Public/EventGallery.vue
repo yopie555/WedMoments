@@ -135,6 +135,12 @@ onBeforeUnmount(() => {
                 </div>
 
                 <div class="flex items-center gap-2 text-xs">
+                    <Link
+                        :href="`/e/${event.slug}/slideshow`"
+                        class="rounded-full border border-stone-300 bg-white px-3 py-1 font-semibold text-stone-800 hover:bg-stone-100"
+                    >
+                        TV Slideshow
+                    </Link>
                     <span
                         v-if="policy.live_gallery_enabled"
                         class="inline-flex items-center gap-1.5 rounded-full bg-emerald-50 px-3 py-1 font-semibold text-emerald-800 border border-emerald-200"

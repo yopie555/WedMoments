@@ -72,6 +72,12 @@ function logout() {
                         >
                             Platform Admin
                         </Link>
+                        <Link
+                            href="/account"
+                            class="rounded-md px-2.5 py-2 text-stone-700 hover:bg-stone-100 hover:text-stone-950"
+                        >
+                            Account
+                        </Link>
                     </nav>
                 </div>
 

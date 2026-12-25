@@ -4,6 +4,7 @@ namespace Tests\Feature\SaaS;
 
 use App\Enums\EventStatus;
 use App\Enums\PlanCode;
+use App\Models\CreditOrder;
 use App\Models\PartnerInvitation;
 use App\Models\User;
 use App\Services\EventService;
@@ -219,5 +220,80 @@ class PlanAndAdminTest extends TestCase
                 ->has('recentEvents', 1)
                 ->where('recentEvents.0.title', 'Jakarta Wedding')
             );
+    }
+
+    public function test_wo_can_create_credit_order_and_fulfill_via_admin_or_midtrans_webhook(): void
+    {
+        $owner = User::factory()->create();
+        $tenant = app(TenantProvisioningService::class)->createForOwner($owner, 'Order WO Studio', PlanCode::Starter, initialCredits: 0);
+        $admin = User::factory()->superAdmin()->create();
+
+        // 1. WO orders 5-event bundle (manual mode) -> Admin confirms -> +5 credits
+        $this->actingAs($owner)
+            ->post("/tenants/{$tenant->getKey()}/billing/orders", ['bundle_code' => 'event_5'])
+            ->assertRedirect();
+
+        $manualOrder = CreditOrder::query()->where('tenant_id', $tenant->getKey())->firstOrFail();
+        $this->assertSame('pending', $manualOrder->status);
+        $this->assertSame(5, $manualOrder->credits);
+
+        $this->actingAs($owner)
+            ->post("/admin/credit-orders/{$manualOrder->getKey()}/confirm")
+            ->assertForbidden();
+
+        $this->actingAs($admin)
+            ->post("/admin/credit-orders/{$manualOrder->getKey()}/confirm")
+            ->assertRedirect();
+
+        $this->assertSame('paid', $manualOrder->fresh()->status);
+        $this->assertSame(5, $tenant->fresh()->event_credits);
+
+        // 2. Midtrans signed webhook fulfills another order idempotently
+        config(['services.midtrans.server_key' => 'test-midtrans-server-key']);
+
+        $autoOrder = CreditOrder::query()->create([
+            'order_code' => 'WM-TEST-AUTO-1',
+            'tenant_id' => $tenant->getKey(),
+            'user_id' => $owner->getKey(),
+            'credits' => 1,
+            'amount_idr' => 200000,
+            'status' => 'pending',
+            'payment_method' => 'midtrans',
+            'note' => 'Single Event Credit',
+        ]);
+
+        $grossAmount = '200000.00';
+        $statusCode = '200';
+        $badSig = 'invalid-signature';
+
+        $this->postJson('/webhooks/midtrans', [
+            'order_id' => $autoOrder->order_code,
+            'status_code' => $statusCode,
+            'gross_amount' => $grossAmount,
+            'transaction_status' => 'settlement',
+            'signature_key' => $badSig,
+        ])->assertForbidden();
+
+        $validSig = hash('sha512', $autoOrder->order_code.$statusCode.$grossAmount.'test-midtrans-server-key');
+
+        $this->postJson('/webhooks/midtrans', [
+            'order_id' => $autoOrder->order_code,
+            'status_code' => $statusCode,
+            'gross_amount' => $grossAmount,
+            'transaction_status' => 'settlement',
+            'signature_key' => $validSig,
+        ])->assertOk();
+
+        // Duplicate webhook call stays idempotent
+        $this->postJson('/webhooks/midtrans', [
+            'order_id' => $autoOrder->order_code,
+            'status_code' => $statusCode,
+            'gross_amount' => $grossAmount,
+            'transaction_status' => 'settlement',
+            'signature_key' => $validSig,
+        ])->assertOk();
+
+        $this->assertSame('paid', $autoOrder->fresh()->status);
+        $this->assertSame(6, $tenant->fresh()->event_credits);
     }
 }

@@ -180,7 +180,7 @@ defineProps({
         <fieldset class="rounded-2xl border border-stone-200 bg-white p-6 space-y-5">
             <legend class="px-2 text-base font-semibold text-stone-900">Guest Upload & Gallery Settings</legend>
 
-            <div class="grid gap-4 sm:grid-cols-2">
+            <div class="grid gap-4 sm:grid-cols-3">
                 <div>
                     <label for="ev-photo-limit" class="block text-sm font-medium text-stone-800">
                         Max photos per guest session
@@ -212,6 +212,23 @@ defineProps({
                         required
                         class="mt-1.5 min-h-12 w-full rounded-xl border border-stone-300 bg-white px-3.5 py-2.5 text-base text-stone-900"
                     >
+                </div>
+
+                <div>
+                    <label for="ev-retention" class="block text-sm font-medium text-stone-800">
+                        Photo auto-cleanup (days)
+                    </label>
+                    <input
+                        id="ev-retention"
+                        v-model="form.retention_days"
+                        name="retention_days"
+                        type="number"
+                        min="1"
+                        max="3650"
+                        placeholder="e.g. 90 (optional)"
+                        class="mt-1.5 min-h-12 w-full rounded-xl border border-stone-300 bg-white px-3.5 py-2.5 text-base text-stone-900"
+                    >
+                    <p class="mt-1 text-xs text-stone-500">Auto-delete photos after event ends. Leave blank to keep.</p>
                 </div>
             </div>
 
