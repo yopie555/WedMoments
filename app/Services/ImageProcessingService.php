@@ -196,6 +196,53 @@ class ImageProcessingService
         ];
     }
 
+    /**
+     * Composite the WO organizer marketing watermark onto a photo at the configured corner/slot.
+     *
+     * @param  array{position?: string, opacity?: int, scale?: int}  $settings
+     * @return array{bytes: string, width: int, height: int, mime_type: string, extension: string}
+     */
+    public function applyWatermark(string $photoBytes, string $watermarkBytes, array $settings = [], bool $orientBase = true): array
+    {
+        $base = $orientBase ? $this->decodeAndOrient($photoBytes) : $this->manager->decodeBinary($photoBytes);
+        $base->scaleDown(width: 1600, height: 1600);
+
+        $watermark = $this->manager->decodeBinary($watermarkBytes);
+        $scalePct = max(8, min(35, (int) ($settings['scale'] ?? 18)));
+        $opacity = max(15, min(100, (int) ($settings['opacity'] ?? 75)));
+        $position = (string) ($settings['position'] ?? 'bottom-right');
+
+        $targetWmWidth = max(32, (int) round($base->width() * ($scalePct / 100)));
+        $maxWmHeight = max(24, (int) round($base->height() * 0.28));
+        $watermark->scale(width: $targetWmWidth);
+        if ($watermark->height() > $maxWmHeight) {
+            $watermark->scaleDown(height: $maxWmHeight);
+        }
+
+        $alignment = match ($position) {
+            'bottom-left' => Alignment::BOTTOM_LEFT,
+            'top-right' => Alignment::TOP_RIGHT,
+            'top-left' => Alignment::TOP_LEFT,
+            'bottom-center' => Alignment::BOTTOM_CENTER,
+            default => Alignment::BOTTOM_RIGHT,
+        };
+
+        $padX = $position === 'bottom-center' ? 0 : max(16, (int) round($base->width() * 0.03));
+        $padY = max(16, (int) round($base->height() * 0.03));
+
+        $base->insert($watermark, $padX, $padY, $alignment, transparency: $opacity / 100);
+
+        $encoded = $base->encodeUsingFormat(Format::JPEG, quality: 90);
+
+        return [
+            'bytes' => (string) $encoded,
+            'width' => $base->width(),
+            'height' => $base->height(),
+            'mime_type' => 'image/jpeg',
+            'extension' => 'jpg',
+        ];
+    }
+
     private function applyPhotoFilter(ImageInterface $image, string $filter): void
     {
         match ($filter) {

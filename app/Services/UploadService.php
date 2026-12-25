@@ -220,32 +220,64 @@ class UploadService
                 );
                 $createdObjects[] = $originalObj;
 
-                // 2. Apply twibbon frame if selected (Phase 4 integration)
+                // 2. Apply twibbon frame and/or WO marketing watermark
                 $framedObj = null;
                 $thumbSourceBytes = $bytes;
+                $renderedBytes = null;
+                $renderedMeta = null;
 
                 if ($resolvedTemplate !== null && $resolvedTemplate->overlayObject !== null) {
                     $overlayBytes = $this->storage->getBytes($resolvedTemplate->overlayObject);
                     $framed = $this->images->applyFrameOverlay($bytes, $overlayBytes, $frameCrop);
+                    $renderedBytes = $framed['bytes'];
+                    $renderedMeta = $framed;
+                }
 
+                $event->loadMissing('tenant');
+                $tenant = $event->tenant;
+                if (
+                    $tenant !== null
+                    && $tenant->hasActiveWatermark()
+                    && filled($tenant->watermark_disk)
+                    && filled($tenant->watermark_path)
+                    && $this->storage->exists($tenant->watermark_disk, $tenant->watermark_path)
+                ) {
+                    $wmBytes = $this->storage->getBytesFromDisk($tenant->watermark_disk, $tenant->watermark_path);
+                    $wmConfig = $tenant->watermarkConfig();
+                    $templateSlot = $resolvedTemplate?->config['watermark_slot'] ?? null;
+                    if (is_string($templateSlot) && in_array($templateSlot, ['bottom-right', 'bottom-left', 'top-right', 'top-left', 'bottom-center'], true)) {
+                        $wmConfig['position'] = $templateSlot;
+                    }
+
+                    $watermarked = $this->images->applyWatermark(
+                        $renderedBytes ?? $bytes,
+                        $wmBytes,
+                        $wmConfig,
+                        orientBase: $renderedBytes === null,
+                    );
+                    $renderedBytes = $watermarked['bytes'];
+                    $renderedMeta = $watermarked;
+                }
+
+                if ($renderedBytes !== null && $renderedMeta !== null) {
                     $framedKey = $this->storage->buildPhotoObjectKey(
                         event: $event,
                         eventTime: $timeInfo['captured_at'],
                         variant: 'framed',
-                        extension: $framed['extension'],
+                        extension: $renderedMeta['extension'],
                         uniqueId: $photoUuid,
                     );
 
                     $framedObj = $this->storage->storeBytes(
                         event: $event,
                         objectKey: $framedKey,
-                        bytes: $framed['bytes'],
-                        mimeType: $framed['mime_type'],
-                        width: $framed['width'],
-                        height: $framed['height'],
+                        bytes: $renderedBytes,
+                        mimeType: $renderedMeta['mime_type'],
+                        width: $renderedMeta['width'],
+                        height: $renderedMeta['height'],
                     );
                     $createdObjects[] = $framedObj;
-                    $thumbSourceBytes = $framed['bytes'];
+                    $thumbSourceBytes = $renderedBytes;
                 }
 
                 // 3. Create thumbnail derivative

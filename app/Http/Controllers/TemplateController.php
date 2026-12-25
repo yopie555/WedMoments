@@ -23,7 +23,7 @@ class TemplateController extends Controller
     public function index(Event $event): Response
     {
         Gate::authorize('view', $event);
-        $event->load('setting');
+        $event->load(['setting', 'tenant']);
 
         $templates = $event->templates()
             ->with('overlayObject')
@@ -39,6 +39,15 @@ class TemplateController extends Controller
                 'overlay_url' => route('events.templates.overlay', [$event, $template]).'?v='.($template->updated_at?->timestamp ?? 1),
             ]);
 
+        $tenant = $event->tenant;
+        $wmConfig = $tenant?->watermarkConfig() ?? [
+            'enabled' => false,
+            'position' => 'bottom-right',
+            'opacity' => 75,
+            'scale' => 18,
+            'tagline' => '',
+        ];
+
         return Inertia::render('Templates/Index', [
             'event' => [
                 'id' => $event->getKey(),
@@ -49,6 +58,14 @@ class TemplateController extends Controller
                 'event_date' => $event->event_date?->format('d M Y'),
                 'branding' => $event->branding ?? [],
                 'require_frame' => (bool) ($event->setting?->require_frame ?? false),
+            ],
+            'tenantWatermark' => [
+                'tenant_id' => $tenant?->getKey(),
+                'has_image' => filled($tenant?->watermark_path),
+                'image_url' => filled($tenant?->watermark_path)
+                    ? route('events.public.watermark', $event->slug).'?v='.($tenant->updated_at?->timestamp ?? 1)
+                    : null,
+                ...$wmConfig,
             ],
             'templates' => $templates,
             'canUpdate' => Gate::allows('update', $event),
@@ -222,6 +239,8 @@ class TemplateController extends Controller
             'show_ornaments' => ['nullable', 'boolean'],
             'logo_position' => ['nullable', 'in:top_center,top_left,top_right,above_text'],
             'logo_size' => ['nullable', 'integer', 'min:40', 'max:220'],
+            'watermark_slot' => ['nullable', 'in:none,bottom-right,bottom-left,top-right,top-left,bottom-center'],
+            'watermark_label' => ['nullable', 'string', 'max:80'],
             'regenerate_overlay' => [$isUpdate ? 'nullable' : 'sometimes', 'boolean'],
             'is_published' => ['nullable', 'boolean'],
             'is_default' => ['nullable', 'boolean'],

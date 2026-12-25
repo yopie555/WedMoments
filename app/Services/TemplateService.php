@@ -305,6 +305,8 @@ class TemplateService
             'show_ornaments' => (bool) ($data['show_ornaments'] ?? true),
             'logo_position' => $data['logo_position'] ?? 'top_center',
             'logo_size' => (int) ($data['logo_size'] ?? 100),
+            'watermark_slot' => $data['watermark_slot'] ?? 'none',
+            'watermark_label' => $data['watermark_label'] ?? '',
         ];
     }
 

@@ -10,6 +10,8 @@ use App\Services\GuestSessionService;
 use App\Services\QrCodeService;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Http\Response as HttpResponse;
+use Illuminate\Support\Facades\Storage;
 use Inertia\Inertia;
 use Inertia\Response;
 
@@ -23,7 +25,7 @@ class EventLandingController extends Controller
     public function show(Request $request, string $slug): Response
     {
         $event = Event::query()
-            ->with('setting')
+            ->with(['setting', 'tenant'])
             ->where('slug', $slug)
             ->firstOrFail();
 
@@ -89,8 +91,32 @@ class EventLandingController extends Controller
                     'is_default' => $template->is_default,
                     'width' => $template->overlayObject?->width ?? (int) ($template->config['width'] ?? 1080),
                     'height' => $template->overlayObject?->height ?? (int) ($template->config['height'] ?? 1080),
+                    'watermark_slot' => $template->config['watermark_slot'] ?? 'none',
                     'overlay_url' => route('events.public.templates.overlay', [$event->slug, $template->getKey()]),
                 ]),
+            'watermark' => ($event->tenant?->hasActiveWatermark()) ? [
+                'url' => route('events.public.watermark', $event->slug).'?v='.($event->tenant->updated_at?->timestamp ?? 1),
+                ...$event->tenant->watermarkConfig(),
+            ] : null,
+        ]);
+    }
+
+    public function watermarkImage(string $slug): HttpResponse
+    {
+        $event = Event::query()->with('tenant')->where('slug', $slug)->firstOrFail();
+        $tenant = $event->tenant;
+
+        abort_if(
+            $tenant === null
+            || blank($tenant->watermark_path)
+            || blank($tenant->watermark_disk)
+            || ! Storage::disk($tenant->watermark_disk)->exists($tenant->watermark_path),
+            404,
+        );
+
+        return response((string) Storage::disk($tenant->watermark_disk)->get($tenant->watermark_path), 200, [
+            'Content-Type' => $tenant->watermark_mime ?: 'image/png',
+            'Cache-Control' => 'public, max-age=3600',
         ]);
     }
 

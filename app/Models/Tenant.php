@@ -12,7 +12,7 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Database\Eloquent\Relations\HasOne;
 use Illuminate\Database\Eloquent\SoftDeletes;
 
-#[Fillable(['name', 'slug', 'status', 'owner_id', 'default_timezone', 'city', 'event_credits', 'settings'])]
+#[Fillable(['name', 'slug', 'status', 'owner_id', 'default_timezone', 'city', 'event_credits', 'settings', 'watermark_disk', 'watermark_path', 'watermark_mime', 'watermark_settings'])]
 class Tenant extends Model
 {
     /** @use HasFactory<TenantFactory> */
@@ -26,6 +26,7 @@ class Tenant extends Model
         return [
             'event_credits' => 'integer',
             'settings' => 'array',
+            'watermark_settings' => 'array',
         ];
     }
 
@@ -72,5 +73,30 @@ class Tenant extends Model
     public function creditTransactions(): HasMany
     {
         return $this->hasMany(EventCreditTransaction::class);
+    }
+
+    /**
+     * @return array{enabled: bool, position: string, opacity: int, scale: int, tagline: string}
+     */
+    public function watermarkConfig(): array
+    {
+        $raw = $this->watermark_settings ?? [];
+        $allowedPositions = ['bottom-right', 'bottom-left', 'top-right', 'top-left', 'bottom-center'];
+        $position = in_array($raw['position'] ?? '', $allowedPositions, true)
+            ? (string) $raw['position']
+            : 'bottom-right';
+
+        return [
+            'enabled' => (bool) ($raw['enabled'] ?? false),
+            'position' => $position,
+            'opacity' => max(15, min(100, (int) ($raw['opacity'] ?? 75))),
+            'scale' => max(8, min(35, (int) ($raw['scale'] ?? 18))),
+            'tagline' => trim((string) ($raw['tagline'] ?? '')),
+        ];
+    }
+
+    public function hasActiveWatermark(): bool
+    {
+        return filled($this->watermark_path) && $this->watermarkConfig()['enabled'];
     }
 }

@@ -46,6 +46,8 @@ Route::get('/e/{slug}/session-photos/{photo}/thumb', [GuestUploadController::cla
     ->name('events.public.session-photo.thumb');
 Route::get('/e/{slug}/templates/{template}/overlay', [TemplateController::class, 'publicOverlayImage'])
     ->name('events.public.templates.overlay');
+Route::get('/e/{slug}/watermark', [EventLandingController::class, 'watermarkImage'])
+    ->name('events.public.watermark');
 
 Route::get('/e/{slug}/gallery', [GuestGalleryController::class, 'index'])->name('events.public.gallery');
 Route::get('/e/{slug}/slideshow', [GuestGalleryController::class, 'slideshow'])->name('events.public.slideshow');
@@ -81,6 +83,9 @@ Route::middleware('auth')->group(function () {
         Route::get('/dashboard', DashboardController::class)->name('dashboard');
         Route::get('/tenants/{tenant}/settings', [TenantController::class, 'show'])->name('tenants.settings');
         Route::patch('/tenants/{tenant}/settings', [TenantController::class, 'update'])->name('tenants.update');
+        Route::get('/tenants/{tenant}/watermark', [TenantController::class, 'watermarkImage'])->name('tenants.watermark.image');
+        Route::post('/tenants/{tenant}/watermark', [TenantController::class, 'uploadWatermark'])->name('tenants.watermark.update');
+        Route::delete('/tenants/{tenant}/watermark', [TenantController::class, 'deleteWatermark'])->name('tenants.watermark.destroy');
         Route::get('/tenants/{tenant}/billing', [BillingController::class, 'show'])->name('tenants.billing');
         Route::post('/tenants/{tenant}/billing/plan', [BillingController::class, 'changePlan'])->name('tenants.billing.plan');
         Route::post('/tenants/{tenant}/billing/orders', [BillingController::class, 'createOrder'])->name('tenants.billing.orders.store');

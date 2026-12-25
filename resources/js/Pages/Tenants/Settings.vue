@@ -4,6 +4,7 @@ import AppLayout from '../../Layouts/AppLayout.vue';
 
 const props = defineProps({
     tenant: { type: Object, required: true },
+    watermark: { type: Object, default: () => ({ has_image: false, image_url: null, enabled: false, position: 'bottom-right', opacity: 75, scale: 18, tagline: '' }) },
     subscription: { type: Object, default: null },
     members: { type: Array, default: () => [] },
     canUpdate: { type: Boolean, default: false },
@@ -15,6 +16,27 @@ const form = useForm({
     city: props.tenant.city ?? '',
     default_timezone: props.tenant.default_timezone,
 });
+
+const watermarkForm = useForm({
+    watermark: null,
+    enabled: Boolean(props.watermark?.enabled ?? false),
+    position: props.watermark?.position ?? 'bottom-right',
+    opacity: Number(props.watermark?.opacity ?? 75),
+    scale: Number(props.watermark?.scale ?? 18),
+    tagline: props.watermark?.tagline ?? '',
+});
+
+function saveWatermark() {
+    watermarkForm.post(`/tenants/${props.tenant.id}/watermark`, {
+        forceFormData: true,
+        preserveScroll: true,
+        onSuccess: () => watermarkForm.reset('watermark'),
+    });
+}
+
+function removeWatermark() {
+    router.delete(`/tenants/${props.tenant.id}/watermark`, { preserveScroll: true });
+}
 
 const staffForm = useForm({
     name: '',
@@ -122,6 +144,130 @@ function removeMember(member) {
                         {{ form.processing ? 'Saving...' : 'Save changes' }}
                     </button>
                 </form>
+            </section>
+
+            <section class="rounded-2xl border border-stone-200 bg-white p-6 space-y-5">
+                <div class="flex flex-wrap items-start justify-between gap-3">
+                    <div>
+                        <h2 class="text-base font-semibold text-stone-900">WO Marketing Watermark</h2>
+                        <p class="mt-0.5 text-xs text-stone-500">
+                            Upload your Wedding Organizer transparent PNG logo to automatically brand guest photos and reserve a slot in Twibbon frames.
+                        </p>
+                    </div>
+                    <button
+                        v-if="canUpdate && watermark.has_image"
+                        type="button"
+                        @click="removeWatermark"
+                        class="rounded-lg border border-rose-200 px-3 py-1.5 text-xs font-semibold text-rose-700 hover:bg-rose-50"
+                    >
+                        Remove Watermark
+                    </button>
+                </div>
+
+                <div class="grid gap-5 md:grid-cols-2 items-start">
+                    <form v-if="canUpdate" @submit.prevent="saveWatermark" class="space-y-4">
+                        <div>
+                            <label for="wm-file" class="block text-xs font-medium text-stone-700">
+                                Watermark Logo (PNG / WebP recommended)
+                            </label>
+                            <input
+                                id="wm-file"
+                                type="file"
+                                accept="image/png,image/webp,image/jpeg"
+                                @change="watermarkForm.watermark = $event.target.files?.[0] ?? null"
+                                class="mt-1 block w-full text-xs text-stone-700"
+                            >
+                            <p v-if="watermarkForm.errors.watermark" role="alert" class="mt-1 text-xs text-rose-700">
+                                {{ watermarkForm.errors.watermark }}
+                            </p>
+                        </div>
+
+                        <div class="flex items-center gap-2">
+                            <input id="wm-enabled" v-model="watermarkForm.enabled" type="checkbox" class="h-4 w-4 accent-amber-700">
+                            <label for="wm-enabled" class="text-sm font-medium text-stone-800">
+                                Auto-apply watermark to guest photos
+                            </label>
+                        </div>
+
+                        <div class="grid gap-3 sm:grid-cols-2">
+                            <div>
+                                <label for="wm-pos" class="block text-xs font-medium text-stone-700">Position</label>
+                                <select id="wm-pos" v-model="watermarkForm.position" class="mt-1 min-h-10 w-full rounded-xl border border-stone-300 bg-white px-2.5 text-sm">
+                                    <option value="bottom-right">Bottom Right</option>
+                                    <option value="bottom-left">Bottom Left</option>
+                                    <option value="bottom-center">Bottom Center</option>
+                                    <option value="top-right">Top Right</option>
+                                    <option value="top-left">Top Left</option>
+                                </select>
+                            </div>
+                            <div>
+                                <label for="wm-tagline" class="block text-xs font-medium text-stone-700">Marketing Tagline (optional)</label>
+                                <input
+                                    id="wm-tagline"
+                                    v-model="watermarkForm.tagline"
+                                    type="text"
+                                    maxlength="80"
+                                    placeholder="@magnolia.wo"
+                                    class="mt-1 min-h-10 w-full rounded-xl border border-stone-300 bg-white px-3 text-sm"
+                                >
+                            </div>
+                        </div>
+
+                        <div class="grid gap-3 sm:grid-cols-2">
+                            <div>
+                                <label for="wm-scale" class="flex justify-between text-xs font-medium text-stone-700">
+                                    <span>Size</span><span>{{ watermarkForm.scale }}%</span>
+                                </label>
+                                <input id="wm-scale" v-model.number="watermarkForm.scale" type="range" min="8" max="35" class="mt-1 w-full accent-amber-700">
+                            </div>
+                            <div>
+                                <label for="wm-opacity" class="flex justify-between text-xs font-medium text-stone-700">
+                                    <span>Opacity</span><span>{{ watermarkForm.opacity }}%</span>
+                                </label>
+                                <input id="wm-opacity" v-model.number="watermarkForm.opacity" type="range" min="15" max="100" class="mt-1 w-full accent-amber-700">
+                            </div>
+                        </div>
+
+                        <button
+                            type="submit"
+                            :disabled="watermarkForm.processing"
+                            class="min-h-11 rounded-xl bg-stone-900 px-5 py-2 text-sm font-semibold text-white hover:bg-stone-800 disabled:opacity-60"
+                        >
+                            {{ watermarkForm.processing ? 'Saving...' : 'Save Watermark Settings' }}
+                        </button>
+                    </form>
+
+                    <!-- Live Placement Preview -->
+                    <div class="rounded-2xl border border-stone-200 bg-stone-900 p-4 text-white">
+                        <p class="mb-2 text-[11px] font-medium text-stone-300">Watermark Placement Preview</p>
+                        <div class="relative aspect-4/3 w-full overflow-hidden rounded-xl bg-linear-to-br from-stone-700 via-stone-800 to-stone-900 flex items-center justify-center">
+                            <span class="text-xs text-stone-400">Sample Guest Photo</span>
+
+                            <div
+                                v-if="watermark.has_image || watermarkForm.tagline"
+                                class="absolute flex flex-col items-center gap-0.5 rounded-lg bg-black/25 px-2 py-1 backdrop-blur-xs"
+                                :style="{ opacity: watermarkForm.opacity / 100 }"
+                                :class="{
+                                    'bottom-2.5 right-2.5': watermarkForm.position === 'bottom-right',
+                                    'bottom-2.5 left-2.5': watermarkForm.position === 'bottom-left',
+                                    'top-2.5 right-2.5': watermarkForm.position === 'top-right',
+                                    'top-2.5 left-2.5': watermarkForm.position === 'top-left',
+                                    'bottom-2.5 left-1/2 -translate-x-1/2': watermarkForm.position === 'bottom-center',
+                                }"
+                            >
+                                <img
+                                    v-if="watermark.image_url"
+                                    :src="watermark.image_url"
+                                    alt="WO Watermark"
+                                    class="max-h-12 max-w-28 object-contain"
+                                >
+                                <span v-if="watermarkForm.tagline" class="text-[10px] font-semibold tracking-wide text-white">
+                                    {{ watermarkForm.tagline }}
+                                </span>
+                            </div>
+                        </div>
+                    </div>
+                </div>
             </section>
 
             <section class="rounded-2xl border border-stone-200 bg-white p-6 space-y-5">

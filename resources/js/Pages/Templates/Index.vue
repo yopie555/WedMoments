@@ -5,6 +5,7 @@ import AppLayout from '../../Layouts/AppLayout.vue';
 
 const props = defineProps({
     event: { type: Object, required: true },
+    tenantWatermark: { type: Object, default: () => ({ has_image: false, image_url: null, enabled: false, position: 'bottom-right', tagline: '' }) },
     templates: { type: Array, default: () => [] },
     canUpdate: { type: Boolean, default: false },
 });
@@ -89,6 +90,8 @@ const form = useForm({
     show_ornaments: true,
     logo_position: 'top_center',
     logo_size: 100,
+    watermark_slot: props.tenantWatermark?.enabled ? (props.tenantWatermark.position || 'bottom-right') : 'none',
+    watermark_label: props.tenantWatermark?.tagline || '',
     is_published: true,
     is_default: props.templates.length === 0,
     overlay: null,
@@ -417,6 +420,52 @@ function renderStudioCanvas() {
         ctx.fillText(metaParts.join('  •  '), anchorX, mainY + Math.round(subSize * 1.65), w - 140);
     }
     ctx.restore();
+
+    // 4. Optional Reserved WO Marketing Watermark Slot
+    if (form.watermark_slot && form.watermark_slot !== 'none') {
+        ctx.save();
+        const slotW = Math.round(w * 0.24);
+        const slotH = 64;
+        const pad = bw + 28;
+        let sx = w - pad - slotW;
+        let sy = h - pad - slotH;
+
+        if (form.watermark_slot === 'bottom-left') {
+            sx = pad;
+        } else if (form.watermark_slot === 'top-right') {
+            sy = pad;
+        } else if (form.watermark_slot === 'top-left') {
+            sx = pad;
+            sy = pad;
+        } else if (form.watermark_slot === 'bottom-center') {
+            sx = Math.round((w - slotW) / 2);
+            sy = h - pad - slotH;
+        }
+
+        ctx.fillStyle = 'rgba(20, 20, 20, 0.38)';
+        ctx.strokeStyle = hexToRgba(accent, 0.55);
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.roundRect(sx, sy, slotW, slotH, 14);
+        ctx.fill();
+        ctx.stroke();
+
+        const label = (form.watermark_label || '').trim();
+        if (label) {
+            ctx.fillStyle = '#ffffff';
+            ctx.textAlign = 'center';
+            ctx.textBaseline = 'middle';
+            ctx.font = '600 18px system-ui, -apple-system, sans-serif';
+            ctx.fillText(label, sx + slotW / 2, sy + slotH / 2, slotW - 20);
+        } else if (!props.tenantWatermark?.has_image) {
+            ctx.fillStyle = 'rgba(255, 255, 255, 0.78)';
+            ctx.textAlign = 'center';
+            ctx.textBaseline = 'middle';
+            ctx.font = '600 16px system-ui, -apple-system, sans-serif';
+            ctx.fillText('WO WATERMARK', sx + slotW / 2, sy + slotH / 2, slotW - 20);
+        }
+        ctx.restore();
+    }
 }
 
 function applyPalette(palette) {
@@ -515,6 +564,8 @@ function startEditing(template) {
     form.show_ornaments = cfg.show_ornaments !== undefined ? Boolean(cfg.show_ornaments) : true;
     form.logo_position = cfg.logo_position || 'top_center';
     form.logo_size = Number(cfg.logo_size ?? 100);
+    form.watermark_slot = cfg.watermark_slot || 'none';
+    form.watermark_label = cfg.watermark_label || '';
     form.is_published = Boolean(template.is_published);
     form.is_default = Boolean(template.is_default);
     form.overlay = null;
@@ -587,7 +638,7 @@ watch(
         form.accent_color, form.text_color, form.typography, form.text_align, form.text_position,
         form.headline_size, form.sub_size, form.text_offset_y, form.letter_spacing, form.text_shadow,
         form.banner_style, form.border_width, form.corner_radius, form.banner_opacity, form.show_ornaments,
-        form.logo_position, form.logo_size,
+        form.logo_position, form.logo_size, form.watermark_slot, form.watermark_label,
     ],
     () => nextTick(renderStudioCanvas),
 );
@@ -944,6 +995,43 @@ onMounted(() => {
                                             <span>Logo Size</span><span>{{ form.logo_size }}px</span>
                                         </label>
                                         <input id="tpl-lsize" v-model.number="form.logo_size" type="range" min="48" max="200" class="mt-2 w-full accent-amber-700">
+                                    </div>
+                                </div>
+                            </div>
+
+                            <div class="rounded-2xl border border-stone-200 bg-stone-50 p-3.5 space-y-3">
+                                <div class="flex flex-wrap items-center justify-between gap-2">
+                                    <span class="text-xs font-semibold uppercase tracking-wider text-stone-500">WO Marketing Watermark Slot</span>
+                                    <Link
+                                        v-if="tenantWatermark.tenant_id"
+                                        :href="`/tenants/${tenantWatermark.tenant_id}/settings`"
+                                        class="text-xs font-semibold text-amber-800 hover:underline"
+                                    >
+                                        {{ tenantWatermark.has_image ? 'Change Watermark PNG' : 'Upload Watermark PNG →' }}
+                                    </Link>
+                                </div>
+                                <div class="grid gap-3 sm:grid-cols-2">
+                                    <div>
+                                        <label for="tpl-wmslot" class="block text-xs font-medium text-stone-700">Watermark Slot Placement</label>
+                                        <select id="tpl-wmslot" v-model="form.watermark_slot" class="mt-1 min-h-10 w-full rounded-xl border border-stone-300 bg-white px-2.5 text-sm">
+                                            <option value="none">No Reserved Slot</option>
+                                            <option value="bottom-right">Bottom Right</option>
+                                            <option value="bottom-left">Bottom Left</option>
+                                            <option value="bottom-center">Bottom Center</option>
+                                            <option value="top-right">Top Right</option>
+                                            <option value="top-left">Top Left</option>
+                                        </select>
+                                    </div>
+                                    <div>
+                                        <label for="tpl-wmlabel" class="block text-xs font-medium text-stone-700">Slot Label / Handle (optional)</label>
+                                        <input
+                                            id="tpl-wmlabel"
+                                            v-model="form.watermark_label"
+                                            type="text"
+                                            maxlength="80"
+                                            placeholder="e.g. Photo by @magnolia.wo"
+                                            class="mt-1 min-h-10 w-full rounded-xl border border-stone-300 bg-white px-3 text-sm"
+                                        >
                                     </div>
                                 </div>
                             </div>

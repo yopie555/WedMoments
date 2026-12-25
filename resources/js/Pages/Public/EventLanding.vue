@@ -8,6 +8,24 @@ const props = defineProps({
     guestSession: { type: Object, default: null },
     sessionPhotos: { type: Array, default: () => [] },
     templates: { type: Array, default: () => [] },
+    watermark: { type: Object, default: null },
+});
+
+const effectiveWatermarkPosition = computed(() => {
+    const slot = selectedTemplate.value?.watermark_slot;
+    if (slot && slot !== 'none') {
+        return slot;
+    }
+    return props.watermark?.position || 'bottom-right';
+});
+
+const watermarkClass = computed(() => {
+    const pos = effectiveWatermarkPosition.value;
+    if (pos === 'bottom-left') return 'bottom-[3%] left-[3%]';
+    if (pos === 'top-right') return 'top-[3%] right-[3%]';
+    if (pos === 'top-left') return 'top-[3%] left-[3%]';
+    if (pos === 'bottom-center') return 'bottom-[3%] left-1/2 -translate-x-1/2';
+    return 'bottom-[3%] right-[3%]';
 });
 
 const activeSession = ref(props.guestSession);
@@ -747,6 +765,16 @@ onBeforeUnmount(() => {
                                         :alt="`${selectedTemplate.name} frame overlay`"
                                         class="pointer-events-none absolute inset-0 h-full w-full object-fill"
                                     >
+
+                                    <img
+                                        v-if="watermark?.url"
+                                        :src="watermark.url"
+                                        alt=""
+                                        aria-hidden="true"
+                                        class="pointer-events-none absolute h-auto max-h-[28%] object-contain"
+                                        :class="watermarkClass"
+                                        :style="{ width: `${watermark.scale}%`, opacity: (watermark.opacity || 75) / 100 }"
+                                    >
                                 </div>
 
                                 <!-- Top HUD -->
@@ -893,6 +921,17 @@ onBeforeUnmount(() => {
                                         :alt="`${selectedTemplate.name} frame overlay`"
                                         draggable="false"
                                         class="pointer-events-none absolute inset-0 h-full w-full object-fill"
+                                    >
+
+                                    <img
+                                        v-if="watermark?.url"
+                                        :src="watermark.url"
+                                        alt=""
+                                        aria-hidden="true"
+                                        draggable="false"
+                                        class="pointer-events-none absolute h-auto max-h-[28%] object-contain"
+                                        :class="watermarkClass"
+                                        :style="{ width: `${watermark.scale}%`, opacity: (watermark.opacity || 75) / 100 }"
                                     >
 
                                     <span

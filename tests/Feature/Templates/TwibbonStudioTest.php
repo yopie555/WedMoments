@@ -208,4 +208,80 @@ class TwibbonStudioTest extends TestCase
         $this->assertSame(1080, $template->overlayObject->width);
         $this->assertSame(1920, $template->overlayObject->height);
     }
+
+    public function test_wo_can_upload_marketing_watermark_and_embed_in_photos_and_twibbon_slots(): void
+    {
+        Storage::fake('local');
+
+        $owner = User::factory()->create();
+        $tenant = app(TenantProvisioningService::class)->createForOwner($owner, 'Magnolia WO');
+        $event = app(EventService::class)->create($tenant, $owner, [
+            'title' => 'Watermark Wedding',
+            'slug' => 'watermark-wedding',
+            'status' => EventStatus::Active->value,
+        ]);
+
+        // 1. WO uploads marketing watermark logo
+        $this->actingAs($owner)
+            ->post("/tenants/{$tenant->getKey()}/watermark", [
+                'watermark' => UploadedFile::fake()->image('wo-logo.png', 240, 80),
+                'enabled' => true,
+                'position' => 'bottom-right',
+                'opacity' => 80,
+                'scale' => 20,
+                'tagline' => '@magnolia.wo',
+            ])
+            ->assertRedirect();
+
+        $tenant->refresh();
+        $this->assertTrue($tenant->hasActiveWatermark());
+        $this->actingAs($owner)->get("/tenants/{$tenant->getKey()}/watermark")->assertOk();
+        $this->get("/e/{$event->slug}/watermark")->assertOk();
+
+        // 2. Twibbon created with reserved watermark slot
+        $this->actingAs($owner)->post("/events/{$event->getKey()}/templates", [
+            'name' => 'Branded Frame',
+            'aspect_ratio' => '1:1',
+            'layout_style' => 'classic_border',
+            'headline' => 'Watermark Wedding',
+            'watermark_slot' => 'bottom-left',
+            'watermark_label' => 'Photo by Magnolia WO',
+            'is_published' => true,
+        ])->assertRedirect();
+
+        $template = $event->templates()->firstOrFail();
+        $this->assertSame('bottom-left', $template->config['watermark_slot']);
+
+        // 3. Guest upload WITHOUT frame still gets watermarked framedObject
+        $start = $this->postJson("/e/{$event->slug}/sessions", ['guest_name' => 'Dina', 'consent' => true])->assertCreated();
+        $token = $start->getCookie(app(GuestSessionService::class)->cookieNameForEvent($event))->getValue();
+
+        $noFrameUpload = $this->withHeader('X-Guest-Session-Token', $token)
+            ->postJson("/e/{$event->slug}/uploads", [
+                'photo' => UploadedFile::fake()->image('plain.jpg', 900, 600),
+                'idempotency_key' => 'wm-plain-1',
+            ])->assertCreated();
+
+        $plainPhoto = $event->photos()->with('framedObject')->findOrFail($noFrameUpload->json('photo.id'));
+        $this->assertNotNull($plainPhoto->framed_object_id);
+
+        // 4. Guest upload WITH frame applies both frame + watermark
+        $framedUpload = $this->withHeader('X-Guest-Session-Token', $token)
+            ->postJson("/e/{$event->slug}/uploads", [
+                'photo' => UploadedFile::fake()->image('framed.jpg', 900, 900),
+                'template_id' => $template->getKey(),
+                'idempotency_key' => 'wm-framed-1',
+            ])->assertCreated();
+
+        $framedPhoto = $event->photos()->with('framedObject')->findOrFail($framedUpload->json('photo.id'));
+        $this->assertSame(1080, $framedPhoto->framedObject->width);
+
+        // 5. Removing watermark cleans up cleanly
+        $this->actingAs($owner)
+            ->delete("/tenants/{$tenant->getKey()}/watermark")
+            ->assertRedirect();
+
+        $this->assertFalse($tenant->fresh()->hasActiveWatermark());
+        $this->get("/e/{$event->slug}/watermark")->assertNotFound();
+    }
 }
