@@ -68,7 +68,7 @@ defineProps({
                 </div>
             </div>
 
-            <div class="grid gap-4 sm:grid-cols-3">
+            <div class="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
                 <div>
                     <label for="ev-venue" class="block text-sm font-medium text-stone-800">Venue</label>
                     <input
@@ -76,6 +76,18 @@ defineProps({
                         v-model="form.venue_name"
                         name="venue_name"
                         type="text"
+                        class="mt-1.5 min-h-12 w-full rounded-xl border border-stone-300 bg-white px-3.5 py-2.5 text-base text-stone-900"
+                    >
+                </div>
+
+                <div>
+                    <label for="ev-city" class="block text-sm font-medium text-stone-800">City (Kota)</label>
+                    <input
+                        id="ev-city"
+                        v-model="form.city"
+                        name="city"
+                        type="text"
+                        placeholder="e.g. Jakarta"
                         class="mt-1.5 min-h-12 w-full rounded-xl border border-stone-300 bg-white px-3.5 py-2.5 text-base text-stone-900"
                     >
                 </div>

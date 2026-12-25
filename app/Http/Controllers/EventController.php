@@ -75,6 +75,7 @@ class EventController extends Controller
             'eventCredits' => $eventCredits,
             'defaults' => [
                 'timezone' => $tenant->default_timezone ?? 'Asia/Jakarta',
+                'city' => $tenant->city ?? '',
                 'photo_limit_per_session' => $defaultLimit,
                 'session_expiry_minutes' => 1440,
                 'gallery_visibility' => GalleryVisibility::Public->value,
@@ -172,6 +173,7 @@ class EventController extends Controller
                 'subtitle' => $event->subtitle ?? '',
                 'description' => $event->description ?? '',
                 'venue_name' => $event->venue_name ?? '',
+                'city' => $event->city ?? '',
                 'event_date' => $event->event_date?->toDateString() ?? '',
                 'timezone' => $event->timezone,
                 'status' => $event->status->value,

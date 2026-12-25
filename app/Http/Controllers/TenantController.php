@@ -32,6 +32,7 @@ class TenantController extends Controller
                 'slug' => $tenant->slug,
                 'status' => $tenant->status,
                 'default_timezone' => $tenant->default_timezone,
+                'city' => $tenant->city ?? '',
             ],
             'subscription' => $tenant->activeSubscription ? [
                 'plan_code' => $tenant->activeSubscription->plan_code->value,
@@ -65,6 +66,7 @@ class TenantController extends Controller
 
         $tenant->update([
             'name' => $validated['name'],
+            'city' => filled($validated['city'] ?? null) ? trim((string) $validated['city']) : null,
             'default_timezone' => $validated['default_timezone'],
         ]);
 

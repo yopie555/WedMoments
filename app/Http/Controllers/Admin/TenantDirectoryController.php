@@ -43,6 +43,7 @@ class TenantDirectoryController extends Controller
                 'slug' => $tenant->slug,
                 'status' => $tenant->status,
                 'default_timezone' => $tenant->default_timezone,
+                'city' => $tenant->city,
                 'event_credits' => (int) $tenant->event_credits,
                 'owner' => $tenant->owner ? [
                     'name' => $tenant->owner->name,
@@ -179,6 +180,7 @@ class TenantDirectoryController extends Controller
             'password' => ['required', 'string', Password::defaults()],
             'plan_code' => ['required', Rule::enum(PlanCode::class)],
             'initial_event_credits' => ['nullable', 'integer', 'min:0', 'max:1000'],
+            'city' => ['nullable', 'string', 'max:120'],
             'timezone' => ['nullable', 'string', 'timezone'],
         ]);
 
@@ -202,6 +204,7 @@ class TenantDirectoryController extends Controller
                 timezone: $validated['timezone'] ?? 'Asia/Jakarta',
                 ipAddress: $request->ip(),
                 initialCredits: $initialCredits,
+                city: $validated['city'] ?? null,
             );
 
             $this->auditLogs->record(

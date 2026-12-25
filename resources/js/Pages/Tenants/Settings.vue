@@ -12,6 +12,7 @@ const props = defineProps({
 
 const form = useForm({
     name: props.tenant.name,
+    city: props.tenant.city ?? '',
     default_timezone: props.tenant.default_timezone,
 });
 
@@ -78,6 +79,21 @@ function removeMember(member) {
                         <p v-if="form.errors.name" id="tenant-name-error" role="alert" class="mt-1 text-sm text-rose-700">
                             {{ form.errors.name }}
                         </p>
+                    </div>
+
+                    <div>
+                        <label for="tenant-city" class="block text-sm font-medium text-stone-800">
+                            City (Kota)
+                        </label>
+                        <input
+                            id="tenant-city"
+                            v-model="form.city"
+                            name="city"
+                            type="text"
+                            :disabled="!canUpdate"
+                            placeholder="e.g. Jakarta, Bandung, Surabaya"
+                            class="mt-1.5 min-h-12 w-full rounded-xl border border-stone-300 bg-white px-3.5 py-2.5 text-base text-stone-900 disabled:bg-stone-100"
+                        >
                     </div>
 
                     <div>

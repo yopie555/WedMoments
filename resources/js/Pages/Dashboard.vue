@@ -1,6 +1,6 @@
 <script setup>
-import { Head, Link, usePage } from '@inertiajs/vue3';
-import { computed } from 'vue';
+import { Head, Link, router, usePage } from '@inertiajs/vue3';
+import { computed, ref, watch } from 'vue';
 import AppLayout from '../Layouts/AppLayout.vue';
 
 const props = defineProps({
@@ -11,11 +11,39 @@ const props = defineProps({
     memberCount: { type: Number, default: 0 },
     recentAuditLogs: { type: Array, default: () => [] },
     platformSummary: { type: Object, default: null },
+    platformFilters: { type: Object, default: null },
 });
 
 const page = usePage();
 const user = computed(() => page.props.auth?.user ?? null);
 const activeTenant = computed(() => page.props.activeTenant ?? null);
+
+const filterCity = ref(props.platformFilters?.city ?? '');
+const filterOwnerId = ref(props.platformFilters?.owner_id ? String(props.platformFilters.owner_id) : '');
+
+watch(
+    () => props.platformFilters,
+    (next) => {
+        filterCity.value = next?.city ?? '';
+        filterOwnerId.value = next?.owner_id ? String(next.owner_id) : '';
+    },
+);
+
+function applyPlatformFilters() {
+    router.get('/dashboard', {
+        city: filterCity.value || undefined,
+        owner_id: filterOwnerId.value || undefined,
+    }, {
+        preserveState: true,
+        preserveScroll: true,
+    });
+}
+
+function resetPlatformFilters() {
+    filterCity.value = '';
+    filterOwnerId.value = '';
+    router.get('/dashboard', {}, { preserveScroll: true });
+}
 
 function formatIdr(amount) {
     return new Intl.NumberFormat('id-ID', { style: 'currency', currency: 'IDR', maximumFractionDigits: 0 }).format(amount || 0);
@@ -61,12 +89,61 @@ function formatIdr(amount) {
             </div>
         </div>
 
-        <section v-if="platformSummary" class="mt-6 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+        <search v-if="platformSummary && platformFilters" class="mt-6 block rounded-2xl border border-stone-200 bg-white p-4">
+            <form @submit.prevent="applyPlatformFilters" class="grid gap-3 sm:grid-cols-4">
+                <div>
+                    <label for="dash-city" class="block text-xs font-medium text-stone-700">Filter by City (Kota)</label>
+                    <select
+                        id="dash-city"
+                        v-model="filterCity"
+                        @change="applyPlatformFilters"
+                        class="mt-1 min-h-10 w-full rounded-xl border border-stone-300 bg-white px-3 py-1.5 text-sm text-stone-900"
+                    >
+                        <option value="">All cities</option>
+                        <option v-for="c in platformFilters.cities" :key="c" :value="c">{{ c }}</option>
+                    </select>
+                </div>
+
+                <div class="sm:col-span-2">
+                    <label for="dash-owner" class="block text-xs font-medium text-stone-700">Filter by Owner Account (WO)</label>
+                    <select
+                        id="dash-owner"
+                        v-model="filterOwnerId"
+                        @change="applyPlatformFilters"
+                        class="mt-1 min-h-10 w-full rounded-xl border border-stone-300 bg-white px-3 py-1.5 text-sm text-stone-900"
+                    >
+                        <option value="">All owner accounts</option>
+                        <option v-for="owner in platformFilters.owners" :key="owner.id" :value="String(owner.id)">
+                            {{ owner.name }} ({{ owner.email }})
+                        </option>
+                    </select>
+                </div>
+
+                <div class="flex items-end gap-2">
+                    <button
+                        type="submit"
+                        class="min-h-10 flex-1 rounded-xl bg-stone-900 px-4 py-1.5 text-sm font-semibold text-white hover:bg-stone-800"
+                    >
+                        Filter
+                    </button>
+                    <button
+                        v-if="filterCity || filterOwnerId"
+                        type="button"
+                        @click="resetPlatformFilters"
+                        class="min-h-10 rounded-xl border border-stone-300 bg-white px-3 py-1.5 text-sm font-medium text-stone-700 hover:bg-stone-100"
+                    >
+                        Reset
+                    </button>
+                </div>
+            </form>
+        </search>
+
+        <section v-if="platformSummary" class="mt-4 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
             <article class="rounded-2xl border border-stone-200 bg-white p-5">
                 <p class="text-xs font-semibold uppercase tracking-wider text-stone-500">Workspaces / Partner WOs</p>
                 <p class="mt-2 text-2xl font-bold text-stone-950">{{ platformSummary.active_tenants }}</p>
                 <p class="mt-1 text-xs text-stone-600">
-                    {{ platformSummary.total_tenants }} total registered ·
+                    {{ platformSummary.total_tenants }} matching workspace(s) ·
                     <Link href="/admin/tenants" class="font-medium text-amber-800 hover:underline">Manage</Link>
                 </p>
             </article>
@@ -83,7 +160,7 @@ function formatIdr(amount) {
                 <p class="text-xs font-semibold uppercase tracking-wider text-stone-500">Guest Photos Stored</p>
                 <p class="mt-2 text-2xl font-bold text-stone-950">{{ platformSummary.total_photos }}</p>
                 <p class="mt-1 text-xs text-stone-600">
-                    Non-deleted photos across all events
+                    Non-deleted photos in scope
                 </p>
             </article>
 
@@ -91,7 +168,7 @@ function formatIdr(amount) {
                 <p class="text-xs font-semibold uppercase tracking-wider text-amber-900">Credits &amp; Top-Up Revenue</p>
                 <p class="mt-2 text-2xl font-bold text-stone-950">{{ formatIdr(platformSummary.total_revenue_idr) }}</p>
                 <p class="mt-1 text-xs text-stone-700">
-                    {{ platformSummary.total_credits_remaining }} unused credit(s) across WOs
+                    {{ platformSummary.total_credits_remaining }} unused credit(s) in scope
                 </p>
             </article>
         </section>
@@ -152,6 +229,7 @@ function formatIdr(amount) {
                             </Link>
                             <p class="text-xs text-stone-500">
                                 <span v-if="item.tenant_name" class="font-medium text-stone-700">{{ item.tenant_name }} · </span>
+                                <span v-if="item.city">{{ item.city }} · </span>
                                 {{ item.event_date || 'Date TBD' }} · {{ item.timezone }}
                             </p>
                         </div>
@@ -161,7 +239,7 @@ function formatIdr(amount) {
                     </li>
                 </ul>
                 <p v-else class="mt-3 text-sm text-stone-500">
-                    {{ platformSummary ? 'No events created by any workspace yet.' : 'No events yet. Create your first event to generate a guest QR code.' }}
+                    {{ platformSummary ? 'No events match the selected filter.' : 'No events yet. Create your first event to generate a guest QR code.' }}
                 </p>
             </div>
 

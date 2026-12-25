@@ -12,7 +12,7 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Database\Eloquent\Relations\HasOne;
 use Illuminate\Database\Eloquent\SoftDeletes;
 
-#[Fillable(['name', 'slug', 'status', 'owner_id', 'default_timezone', 'event_credits', 'settings'])]
+#[Fillable(['name', 'slug', 'status', 'owner_id', 'default_timezone', 'city', 'event_credits', 'settings'])]
 class Tenant extends Model
 {
     /** @use HasFactory<TenantFactory> */

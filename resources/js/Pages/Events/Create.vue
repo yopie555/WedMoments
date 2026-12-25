@@ -15,6 +15,7 @@ const form = useForm({
     subtitle: '',
     description: '',
     venue_name: '',
+    city: props.defaults.city ?? '',
     event_date: '',
     timezone: props.defaults.timezone,
     status: props.defaults.status,

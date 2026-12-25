@@ -28,8 +28,9 @@ class TenantProvisioningService
         string $timezone = 'Asia/Jakarta',
         ?string $ipAddress = null,
         ?int $initialCredits = null,
+        ?string $city = null,
     ): Tenant {
-        return DB::transaction(function () use ($owner, $name, $plan, $timezone, $ipAddress, $initialCredits): Tenant {
+        return DB::transaction(function () use ($owner, $name, $plan, $timezone, $ipAddress, $initialCredits, $city): Tenant {
             $baseSlug = Str::slug($name) ?: 'studio';
             $slug = $baseSlug;
             $suffix = 1;
@@ -48,6 +49,7 @@ class TenantProvisioningService
                 'status' => 'active',
                 'owner_id' => $owner->getKey(),
                 'default_timezone' => $timezone,
+                'city' => filled($city) ? trim((string) $city) : null,
                 'event_credits' => max(0, $credits),
                 'settings' => [],
             ]);

@@ -30,6 +30,7 @@ class StoreEventRequest extends FormRequest
             'subtitle' => ['nullable', 'string', 'max:255'],
             'description' => ['nullable', 'string', 'max:2000'],
             'venue_name' => ['nullable', 'string', 'max:160'],
+            'city' => ['nullable', 'string', 'max:120'],
             'event_date' => ['nullable', 'date'],
             'timezone' => ['required', 'string', 'timezone'],
             'status' => ['nullable', Rule::enum(EventStatus::class)],

@@ -20,6 +20,7 @@ class UpdateTenantRequest extends FormRequest
     {
         return [
             'name' => ['required', 'string', 'max:120'],
+            'city' => ['nullable', 'string', 'max:120'],
             'default_timezone' => ['required', 'string', 'timezone'],
         ];
     }

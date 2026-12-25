@@ -163,27 +163,61 @@ class PlanAndAdminTest extends TestCase
 
     public function test_super_admin_dashboard_displays_global_platform_summary_and_events(): void
     {
-        $owner = User::factory()->create();
-        $tenant = app(TenantProvisioningService::class)->createForOwner($owner, 'Studio Global View', PlanCode::Starter, initialCredits: 2);
-        app(EventService::class)->create($tenant, $owner, [
-            'title' => 'Global Summary Event',
+        $ownerJakarta = User::factory()->create(['name' => 'Owner Jakarta']);
+        $tenantJakarta = app(TenantProvisioningService::class)->createForOwner($ownerJakarta, 'Studio Jakarta', PlanCode::Starter, initialCredits: 2, city: 'Jakarta');
+        app(EventService::class)->create($tenantJakarta, $ownerJakarta, [
+            'title' => 'Jakarta Wedding',
+            'city' => 'Jakarta',
             'timezone' => 'Asia/Jakarta',
             'status' => EventStatus::Active->value,
         ]);
 
+        $ownerBandung = User::factory()->create(['name' => 'Owner Bandung']);
+        $tenantBandung = app(TenantProvisioningService::class)->createForOwner($ownerBandung, 'Studio Bandung', PlanCode::Premium, initialCredits: 3, city: 'Bandung');
+        app(EventService::class)->create($tenantBandung, $ownerBandung, [
+            'title' => 'Bandung Wedding',
+            'city' => 'Bandung',
+            'timezone' => 'Asia/Jakarta',
+            'status' => EventStatus::Draft->value,
+        ]);
+
         $admin = User::factory()->superAdmin()->create();
 
+        // Unfiltered shows all
         $this->actingAs($admin)
             ->get('/dashboard')
             ->assertOk()
             ->assertInertia(fn ($page) => $page
                 ->component('Dashboard')
+                ->where('platformSummary.total_tenants', 2)
+                ->where('platformSummary.total_events', 2)
+                ->where('platformSummary.active_events', 1)
+                ->has('platformFilters.cities', 2)
+                ->has('platformFilters.owners', 2)
+            );
+
+        // Filter by city = Bandung
+        $this->actingAs($admin)
+            ->get('/dashboard?city=bandung')
+            ->assertOk()
+            ->assertInertia(fn ($page) => $page
+                ->where('platformSummary.total_tenants', 1)
+                ->where('platformSummary.total_events', 1)
+                ->where('platformSummary.active_events', 0)
+                ->has('recentEvents', 1)
+                ->where('recentEvents.0.title', 'Bandung Wedding')
+            );
+
+        // Filter by owner_id = ownerJakarta
+        $this->actingAs($admin)
+            ->get("/dashboard?owner_id={$ownerJakarta->getKey()}")
+            ->assertOk()
+            ->assertInertia(fn ($page) => $page
                 ->where('platformSummary.total_tenants', 1)
                 ->where('platformSummary.total_events', 1)
                 ->where('platformSummary.active_events', 1)
                 ->has('recentEvents', 1)
-                ->where('recentEvents.0.title', 'Global Summary Event')
-                ->where('recentEvents.0.tenant_name', 'Studio Global View')
+                ->where('recentEvents.0.title', 'Jakarta Wedding')
             );
     }
 }

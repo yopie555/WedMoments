@@ -14,6 +14,7 @@ const form = useForm({
     invite_token: props.invitation?.token ?? '',
     name: '',
     workspace_name: props.invitation?.workspace_name ?? '',
+    city: '',
     email: props.invitation?.email ?? '',
     password: '',
     timezone: 'Asia/Jakarta',
@@ -128,6 +129,21 @@ function submit() {
                     >
                         {{ form.errors.workspace_name }}
                     </p>
+                </div>
+
+                <div>
+                    <label for="reg-city" class="block text-sm font-medium text-stone-800">
+                        City (Kota)
+                    </label>
+                    <input
+                        id="reg-city"
+                        v-model="form.city"
+                        name="city"
+                        type="text"
+                        placeholder="e.g. Jakarta, Bandung, Surabaya"
+                        enterkeyhint="next"
+                        class="mt-1.5 min-h-12 w-full rounded-xl border border-stone-300 bg-white px-3.5 py-2.5 text-base text-stone-900"
+                    >
                 </div>
 
                 <div>

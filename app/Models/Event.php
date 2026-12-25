@@ -20,6 +20,7 @@ use Illuminate\Database\Eloquent\SoftDeletes;
     'subtitle',
     'description',
     'venue_name',
+    'city',
     'event_date',
     'starts_at',
     'ends_at',

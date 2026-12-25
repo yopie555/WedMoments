@@ -9,6 +9,7 @@ use App\Models\Event;
 use App\Models\EventCreditTransaction;
 use App\Models\Photo;
 use App\Models\Tenant;
+use App\Models\User;
 use App\Services\TenantContext;
 use Illuminate\Http\Request;
 use Inertia\Inertia;
@@ -26,15 +27,47 @@ class DashboardController extends Controller
         $tenant = $this->tenantContext->get();
 
         if ($tenant === null && $user?->isSuperAdmin()) {
-            $recentEvents = Event::query()
-                ->with('tenant:id,name')
+            $city = trim((string) $request->query('city', ''));
+            $ownerId = $request->filled('owner_id') ? (int) $request->query('owner_id') : null;
+            $hasFilter = $city !== '' || $ownerId !== null;
+            $cityLower = mb_strtolower($city);
+
+            $tenantsQuery = Tenant::query();
+            if ($ownerId !== null) {
+                $tenantsQuery->where('owner_id', $ownerId);
+            }
+            if ($city !== '') {
+                $tenantsQuery->where(function ($query) use ($cityLower): void {
+                    $query->whereRaw('LOWER(city) = ?', [$cityLower])
+                        ->orWhereHas('events', fn ($eq) => $eq->whereRaw('LOWER(city) = ?', [$cityLower]));
+                });
+            }
+
+            $scopedTenantIds = (clone $tenantsQuery)->pluck('id');
+
+            $eventsQuery = Event::query()->whereIn('tenant_id', $scopedTenantIds);
+            if ($city !== '') {
+                $eventsQuery->where(function ($query) use ($cityLower): void {
+                    $query->whereRaw('LOWER(events.city) = ?', [$cityLower])
+                        ->orWhere(function ($fallback) use ($cityLower): void {
+                            $fallback->whereNull('events.city')
+                                ->whereHas('tenant', fn ($tq) => $tq->whereRaw('LOWER(city) = ?', [$cityLower]));
+                        });
+                });
+            }
+
+            $scopedEventIds = (clone $eventsQuery)->pluck('id');
+
+            $recentEvents = (clone $eventsQuery)
+                ->with('tenant:id,name,city')
                 ->latest('id')
                 ->limit(8)
-                ->get(['id', 'tenant_id', 'title', 'slug', 'status', 'event_date', 'timezone'])
+                ->get(['id', 'tenant_id', 'title', 'slug', 'city', 'status', 'event_date', 'timezone'])
                 ->map(fn (Event $event) => [
                     'id' => $event->getKey(),
                     'title' => $event->title,
                     'slug' => $event->slug,
+                    'city' => $event->city ?? $event->tenant?->city,
                     'tenant_name' => $event->tenant?->name,
                     'status' => $event->status->value,
                     'status_label' => $event->status->label(),
@@ -44,6 +77,7 @@ class DashboardController extends Controller
 
             $recentAuditLogs = AuditLog::query()
                 ->with('tenant:id,name')
+                ->when($hasFilter, fn ($q) => $q->whereIn('tenant_id', $scopedTenantIds))
                 ->latest('id')
                 ->limit(8)
                 ->get(['id', 'tenant_id', 'action', 'created_at'])
@@ -54,21 +88,55 @@ class DashboardController extends Controller
                     'created_at' => $log->created_at?->toIso8601String(),
                 ]);
 
+            $cities = Tenant::query()
+                ->whereNotNull('city')
+                ->pluck('city')
+                ->merge(Event::query()->whereNotNull('city')->pluck('city'))
+                ->map(fn ($value) => trim((string) $value))
+                ->filter()
+                ->unique(fn ($value) => mb_strtolower($value))
+                ->sort()
+                ->values()
+                ->all();
+
+            $owners = User::query()
+                ->whereHas('ownedTenants')
+                ->orderBy('name')
+                ->get(['id', 'name', 'email'])
+                ->map(fn (User $owner) => [
+                    'id' => $owner->getKey(),
+                    'name' => $owner->name,
+                    'email' => $owner->email,
+                ])
+                ->all();
+
             return Inertia::render('Dashboard', [
                 'subscription' => null,
-                'activeEventsCount' => Event::query()->where('status', EventStatus::Active->value)->count(),
-                'eventCredits' => (int) Tenant::query()->sum('event_credits'),
+                'activeEventsCount' => (clone $eventsQuery)->where('status', EventStatus::Active->value)->count(),
+                'eventCredits' => (int) (clone $tenantsQuery)->sum('event_credits'),
                 'recentEvents' => $recentEvents,
                 'memberCount' => 0,
                 'recentAuditLogs' => $recentAuditLogs,
                 'platformSummary' => [
-                    'total_tenants' => Tenant::query()->count(),
-                    'active_tenants' => Tenant::query()->where('status', 'active')->count(),
-                    'total_events' => Event::query()->count(),
-                    'active_events' => Event::query()->where('status', EventStatus::Active->value)->count(),
-                    'total_photos' => Photo::query()->where('status', '!=', PhotoStatus::Deleted->value)->count(),
-                    'total_credits_remaining' => (int) Tenant::query()->sum('event_credits'),
-                    'total_revenue_idr' => (int) EventCreditTransaction::query()->where('delta', '>', 0)->sum('amount_idr'),
+                    'total_tenants' => (clone $tenantsQuery)->count(),
+                    'active_tenants' => (clone $tenantsQuery)->where('status', 'active')->count(),
+                    'total_events' => $scopedEventIds->count(),
+                    'active_events' => (clone $eventsQuery)->where('status', EventStatus::Active->value)->count(),
+                    'total_photos' => Photo::query()
+                        ->whereIn('event_id', $scopedEventIds)
+                        ->where('status', '!=', PhotoStatus::Deleted->value)
+                        ->count(),
+                    'total_credits_remaining' => (int) (clone $tenantsQuery)->sum('event_credits'),
+                    'total_revenue_idr' => (int) EventCreditTransaction::query()
+                        ->whereIn('tenant_id', $scopedTenantIds)
+                        ->where('delta', '>', 0)
+                        ->sum('amount_idr'),
+                ],
+                'platformFilters' => [
+                    'city' => $city,
+                    'owner_id' => $ownerId,
+                    'cities' => $cities,
+                    'owners' => $owners,
                 ],
             ]);
         }
@@ -80,11 +148,12 @@ class DashboardController extends Controller
             : 0;
 
         $recentEvents = $tenant
-            ? $tenant->events()->latest('id')->limit(5)->get(['id', 'title', 'slug', 'status', 'event_date', 'timezone'])
+            ? $tenant->events()->latest('id')->limit(5)->get(['id', 'title', 'slug', 'city', 'status', 'event_date', 'timezone'])
                 ->map(fn (Event $event) => [
                     'id' => $event->getKey(),
                     'title' => $event->title,
                     'slug' => $event->slug,
+                    'city' => $event->city,
                     'status' => $event->status->value,
                     'status_label' => $event->status->label(),
                     'event_date' => $event->event_date?->toDateString(),
@@ -108,6 +177,7 @@ class DashboardController extends Controller
                 ? $tenant->auditLogs()->latest('id')->limit(5)->get(['id', 'action', 'created_at'])
                 : [],
             'platformSummary' => null,
+            'platformFilters' => null,
         ]);
     }
 }

@@ -22,6 +22,7 @@ const inviteForm = useForm({
 const partnerForm = useForm({
     name: '',
     workspace_name: '',
+    city: '',
     email: '',
     password: '',
     plan_code: 'premium',
@@ -309,7 +310,7 @@ async function copyInviteUrl(invitation) {
                         </div>
                     </div>
 
-                    <div class="grid gap-3 sm:grid-cols-3">
+                    <div class="grid gap-3 sm:grid-cols-4">
                         <div>
                             <label for="part-plan" class="block text-xs font-medium text-stone-700">Tier</label>
                             <select
@@ -328,6 +329,16 @@ async function copyInviteUrl(invitation) {
                                 type="number"
                                 min="0"
                                 max="1000"
+                                class="mt-1 min-h-11 w-full rounded-xl border border-stone-300 bg-white px-3 py-2 text-sm text-stone-900"
+                            >
+                        </div>
+                        <div>
+                            <label for="part-city" class="block text-xs font-medium text-stone-700">City</label>
+                            <input
+                                id="part-city"
+                                v-model="partnerForm.city"
+                                type="text"
+                                placeholder="e.g. Bandung"
                                 class="mt-1 min-h-11 w-full rounded-xl border border-stone-300 bg-white px-3 py-2 text-sm text-stone-900"
                             >
                         </div>
@@ -522,7 +533,9 @@ async function copyInviteUrl(invitation) {
                         <tr v-for="tenant in tenants.data" :key="tenant.id">
                             <td class="py-3 pr-4">
                                 <div class="font-medium text-stone-900">{{ tenant.name }}</div>
-                                <div class="text-xs text-stone-500">{{ tenant.slug }}</div>
+                                <div class="text-xs text-stone-500">
+                                    {{ tenant.slug }}<span v-if="tenant.city"> · {{ tenant.city }}</span>
+                                </div>
                             </td>
                             <td class="py-3 pr-4 text-stone-700">
                                 <div>{{ tenant.owner?.name ?? '—' }}</div>
