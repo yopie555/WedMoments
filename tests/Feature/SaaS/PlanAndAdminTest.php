@@ -160,4 +160,30 @@ class PlanAndAdminTest extends TestCase
         $this->assertSame('Bima Royal WO', $partnerTenant->name);
         $this->assertSame(PlanCode::Enterprise, $partnerTenant->activeSubscription?->plan_code);
     }
+
+    public function test_super_admin_dashboard_displays_global_platform_summary_and_events(): void
+    {
+        $owner = User::factory()->create();
+        $tenant = app(TenantProvisioningService::class)->createForOwner($owner, 'Studio Global View', PlanCode::Starter, initialCredits: 2);
+        app(EventService::class)->create($tenant, $owner, [
+            'title' => 'Global Summary Event',
+            'timezone' => 'Asia/Jakarta',
+            'status' => EventStatus::Active->value,
+        ]);
+
+        $admin = User::factory()->superAdmin()->create();
+
+        $this->actingAs($admin)
+            ->get('/dashboard')
+            ->assertOk()
+            ->assertInertia(fn ($page) => $page
+                ->component('Dashboard')
+                ->where('platformSummary.total_tenants', 1)
+                ->where('platformSummary.total_events', 1)
+                ->where('platformSummary.active_events', 1)
+                ->has('recentEvents', 1)
+                ->where('recentEvents.0.title', 'Global Summary Event')
+                ->where('recentEvents.0.tenant_name', 'Studio Global View')
+            );
+    }
 }
