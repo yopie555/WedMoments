@@ -49,6 +49,8 @@ let mediaStream = null;
 
 const pendingFile = ref(null);
 const previewUrl = ref('');
+const editorDialogRef = ref(null);
+const editorTab = ref(props.templates.length ? 'frame' : 'adjust');
 const previewImageEl = ref(null);
 const stagedCanvasRef = ref(null);
 const cropBoxRef = ref(null);
@@ -280,8 +282,8 @@ function captureFromCamera() {
                 return;
             }
             const file = new File([blob], `camera-${Date.now()}.jpg`, { type: 'image/jpeg' });
-            stageFile(file);
             stopCamera();
+            stageFile(file);
         },
         'image/jpeg',
         0.92,
@@ -299,12 +301,18 @@ function stageFile(file) {
     clearPreview();
     pendingFile.value = file;
     previewUrl.value = URL.createObjectURL(file);
+    editorTab.value = props.templates.length ? 'frame' : 'filter';
     pendingIdempotencyKey.value =
         typeof crypto?.randomUUID === 'function'
             ? crypto.randomUUID()
             : `${Date.now()}-${Math.random().toString(36).slice(2)}`;
     uploadError.value = '';
     uploadSuccess.value = '';
+    nextTick(() => {
+        if (editorDialogRef.value && !editorDialogRef.value.open) {
+            editorDialogRef.value.showModal();
+        }
+    });
 }
 
 function resetCrop(mode = 'cover') {
@@ -377,6 +385,9 @@ function onCropPointerEnd(e) {
 }
 
 function clearPreview() {
+    if (editorDialogRef.value?.open) {
+        editorDialogRef.value.close();
+    }
     if (previewUrl.value) {
         URL.revokeObjectURL(previewUrl.value);
     }
@@ -501,60 +512,34 @@ onBeforeUnmount(() => {
         <header class="border-b border-stone-200 bg-white">
             <div class="mx-auto flex max-w-xl items-center justify-between px-4 py-3">
                 <span class="text-sm font-semibold tracking-tight text-stone-900">WedMoments</span>
-                <div class="flex items-center gap-2">
-                    <Link
-                        v-if="guestPolicy.gallery_accessible"
-                        :href="`/e/${event.slug}/gallery`"
-                        class="rounded-full border border-stone-300 bg-white px-3 py-1 text-xs font-semibold text-stone-800 hover:bg-stone-100"
-                    >
-                        View Gallery
-                    </Link>
-                    <span class="rounded-full bg-stone-100 px-3 py-1 text-xs font-medium text-stone-700">
-                        {{ event.timezone }}
-                    </span>
-                </div>
+                <Link
+                    v-if="guestPolicy.gallery_accessible"
+                    :href="`/e/${event.slug}/gallery`"
+                    class="min-h-9 inline-flex items-center rounded-full border border-stone-300 bg-white px-3.5 py-1 text-xs font-semibold text-stone-800 hover:bg-stone-100"
+                >
+                    View Gallery →
+                </Link>
             </div>
         </header>
 
-        <main id="main-content" class="mx-auto flex w-full max-w-xl flex-1 flex-col px-4 py-6 sm:py-10">
-            <article class="rounded-3xl border border-stone-200 bg-white p-6 shadow-xs sm:p-8">
-                <div
-                    class="inline-flex items-center rounded-full px-3 py-1 text-xs font-semibold"
-                    :style="{
-                        backgroundColor: event.branding.accent_color,
-                        color: event.branding.primary_color,
-                    }"
-                >
-                    {{ event.event_date || 'Event Moment Booth' }}
+        <main id="main-content" class="mx-auto flex w-full max-w-xl flex-1 flex-col px-4 py-5 sm:py-8">
+            <article class="rounded-3xl border border-stone-200 bg-white p-5 shadow-xs sm:p-8">
+                <div class="inline-flex items-center rounded-full border border-amber-200 bg-amber-50 px-3 py-1 text-xs font-semibold text-amber-900">
+                    {{ event.event_date || 'Wedding Photo Booth' }}
                 </div>
 
-                <h1 class="mt-4 text-3xl font-bold tracking-tight text-stone-950">
+                <h1 class="mt-3 text-2xl font-bold tracking-tight text-stone-950 sm:text-3xl">
                     {{ event.title }}
                 </h1>
-                <p v-if="event.subtitle" class="mt-1 text-base font-medium text-stone-600">
+                <p v-if="event.subtitle" class="mt-1 text-sm font-medium text-stone-600 sm:text-base">
                     {{ event.subtitle }}
                 </p>
-                <p v-if="event.venue_name" class="mt-1 text-sm text-stone-500">
+                <p v-if="event.venue_name" class="mt-0.5 text-xs text-stone-500 sm:text-sm">
                     {{ event.venue_name }}
                 </p>
-                <p class="mt-3 text-sm leading-relaxed text-stone-700">
+                <p class="mt-2.5 text-sm leading-relaxed text-stone-600">
                     {{ event.branding.welcome_message }}
                 </p>
-
-                <div
-                    v-if="guestPolicy.gallery_accessible"
-                    class="mt-5 flex items-center justify-between gap-3 rounded-2xl border border-stone-200 bg-stone-50 p-3.5"
-                >
-                    <p class="text-xs text-stone-600">
-                        Browse & download approved event photos anytime without using your upload quota.
-                    </p>
-                    <Link
-                        :href="`/e/${event.slug}/gallery`"
-                        class="min-h-11 shrink-0 inline-flex items-center rounded-xl border border-stone-300 bg-white px-4 py-2 text-sm font-semibold text-stone-900 hover:bg-stone-100"
-                    >
-                        View Gallery
-                    </Link>
-                </div>
 
                 <!-- Event paused / draft / archived -->
                 <div
@@ -698,22 +683,23 @@ onBeforeUnmount(() => {
                     </div>
 
                     <!-- Camera & Upload Controls -->
-                    <div v-else class="space-y-4">
-                        <div class="grid gap-3 sm:grid-cols-2">
+                    <div v-else class="space-y-3">
+                        <div class="grid grid-cols-2 gap-3">
                             <button
                                 type="button"
                                 @click="cameraActive ? stopCamera() : startCamera()"
-                                class="min-h-12 rounded-xl px-4 py-3 text-sm font-semibold text-white"
-                                :style="{ backgroundColor: event.branding.primary_color }"
+                                class="min-h-13 flex flex-col items-center justify-center gap-0.5 rounded-2xl bg-amber-700 px-4 py-3 text-sm font-semibold text-white shadow-xs hover:bg-amber-800 active:scale-[0.99]"
                             >
-                                {{ cameraActive ? 'Close Camera' : 'Take Photo' }}
+                                <span>Take Photo</span>
+                                <span class="text-[11px] font-normal text-amber-100">Live Camera</span>
                             </button>
 
                             <label
                                 for="gallery-file-input"
-                                class="min-h-12 inline-flex cursor-pointer items-center justify-center rounded-xl border border-stone-300 bg-white px-4 py-3 text-sm font-semibold text-stone-900 hover:bg-stone-100"
+                                class="min-h-13 flex cursor-pointer flex-col items-center justify-center gap-0.5 rounded-2xl border border-stone-300 bg-white px-4 py-3 text-sm font-semibold text-stone-900 hover:bg-stone-50 active:scale-[0.99]"
                             >
-                                Upload from Gallery
+                                <span>Pick Photo</span>
+                                <span class="text-[11px] font-normal text-stone-500">From Gallery</span>
                             </label>
                             <input
                                 id="gallery-file-input"
@@ -839,148 +825,128 @@ onBeforeUnmount(() => {
                             </div>
                         </dialog>
 
-                        <!-- Staged Photo Preview & Upload -->
-                        <div v-if="previewUrl" class="rounded-2xl border border-stone-200 bg-stone-50 p-4 space-y-3">
-                            <div
-                                ref="cropBoxRef"
-                                class="relative mx-auto overflow-hidden rounded-xl bg-stone-900 select-none"
-                                :class="selectedTemplate ? 'w-full max-w-sm touch-none cursor-grab active:cursor-grabbing' : ''"
-                                :style="selectedTemplate ? { aspectRatio: `${selectedTemplate.width || 1080} / ${selectedTemplate.height || 1080}` } : {}"
-                                @pointerdown="onCropPointerDown"
-                                @pointermove="onCropPointerMove"
-                                @pointerup="onCropPointerEnd"
-                                @pointercancel="onCropPointerEnd"
-                            >
-                                <img
-                                    :src="previewUrl"
-                                    alt="Selected photo preview"
-                                    draggable="false"
-                                    @load="onPreviewLoaded"
-                                    :class="selectedTemplate ? 'visually-hidden' : 'max-h-80 w-full object-contain'"
-                                >
-                                <canvas
-                                    v-if="selectedTemplate"
-                                    ref="stagedCanvasRef"
-                                    class="pointer-events-none block h-full w-full"
-                                ></canvas>
-                                <img
-                                    v-if="selectedTemplate"
-                                    :src="selectedTemplate.overlay_url"
-                                    :alt="`${selectedTemplate.name} frame overlay`"
-                                    draggable="false"
-                                    class="pointer-events-none absolute inset-0 h-full w-full object-fill"
-                                >
-                            </div>
+                        <!-- Fullscreen Mobile-First Photo Editor (Instagram / Stories style) -->
+                        <dialog
+                            ref="editorDialogRef"
+                            aria-labelledby="editor-dialog-title"
+                            class="fixed inset-0 m-0 h-dvh w-screen max-h-none max-w-none border-0 bg-stone-950 p-0 text-white backdrop:bg-black open:flex open:flex-col"
+                            @cancel.prevent="clearPreview"
+                        >
+                            <h1 id="editor-dialog-title" class="visually-hidden">
+                                Adjust Photo — {{ event.title }}
+                            </h1>
 
-                            <!-- Interactive Frame Adjuster (Pan / Zoom / Rotate / Filter / Fit vs Fill) -->
-                            <div v-if="selectedTemplate" class="rounded-xl border border-stone-200 bg-white p-3 space-y-3">
-                                <div class="flex flex-wrap items-center justify-between gap-2">
-                                    <span class="text-xs font-medium text-stone-600">
-                                        Drag photo to adjust inside frame
+                            <!-- Top Bar -->
+                            <div class="flex items-center justify-between gap-2 px-4 pt-[max(0.75rem,env(safe-area-inset-top))] pb-2">
+                                <button
+                                    type="button"
+                                    :disabled="uploading"
+                                    @click="clearPreview"
+                                    class="min-h-10 inline-flex items-center gap-1.5 rounded-full bg-white/10 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-white/20"
+                                >
+                                    <span aria-hidden="true">✕</span> Cancel
+                                </button>
+
+                                <div class="flex items-center gap-2">
+                                    <button
+                                        type="button"
+                                        :disabled="uploading"
+                                        @click="clearPreview(); startCamera();"
+                                        class="min-h-10 rounded-full bg-white/10 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-white/20"
+                                    >
+                                        Retake
+                                    </button>
+                                    <span class="rounded-full bg-white/10 px-3 py-1.5 text-xs font-semibold text-amber-300">
+                                        {{ activeSession.remaining_quota }} left
                                     </span>
-                                    <div class="inline-flex rounded-lg border border-stone-200 bg-stone-50 p-0.5">
-                                        <button
-                                            type="button"
-                                            @click="cropMode = 'cover'; cropOffsetX = 0; cropOffsetY = 0;"
-                                            class="rounded-md px-2.5 py-1 text-xs font-semibold transition"
-                                            :class="cropMode === 'cover' ? 'bg-white text-stone-900 shadow-xs' : 'text-stone-600'"
-                                        >
-                                            Fill Frame
-                                        </button>
-                                        <button
-                                            type="button"
-                                            @click="cropMode = 'contain'; cropOffsetX = 0; cropOffsetY = 0;"
-                                            class="rounded-md px-2.5 py-1 text-xs font-semibold transition"
-                                            :class="cropMode === 'contain' ? 'bg-white text-stone-900 shadow-xs' : 'text-stone-600'"
-                                        >
-                                            Fit Full Photo
-                                        </button>
-                                    </div>
-                                </div>
-
-                                <div class="grid gap-2.5 sm:grid-cols-2">
-                                    <div class="flex items-center gap-2">
-                                        <label for="crop-zoom-slider" class="text-xs font-medium text-stone-700 shrink-0 w-18">
-                                            Zoom {{ cropZoom.toFixed(1) }}×
-                                        </label>
-                                        <input
-                                            id="crop-zoom-slider"
-                                            v-model.number="cropZoom"
-                                            type="range"
-                                            min="1"
-                                            max="3"
-                                            step="0.05"
-                                            class="w-full accent-amber-700"
-                                        >
-                                    </div>
-
-                                    <div class="flex items-center gap-2">
-                                        <label for="crop-rotate-slider" class="text-xs font-medium text-stone-700 shrink-0 w-18">
-                                            Rotate {{ cropRotate }}°
-                                        </label>
-                                        <input
-                                            id="crop-rotate-slider"
-                                            v-model.number="cropRotate"
-                                            type="range"
-                                            min="-180"
-                                            max="180"
-                                            step="1"
-                                            class="w-full accent-amber-700"
-                                        >
-                                    </div>
-                                </div>
-
-                                <div class="flex flex-wrap items-center justify-between gap-2">
-                                    <div class="flex flex-wrap gap-1">
-                                        <button
-                                            v-for="f in filterOptions"
-                                            :key="f.id"
-                                            type="button"
-                                            @click="cropFilter = f.id"
-                                            class="rounded-full border px-2.5 py-1 text-[11px] font-semibold transition"
-                                            :class="cropFilter === f.id ? 'border-amber-700 bg-amber-50 text-amber-900' : 'border-stone-200 text-stone-700'"
-                                        >
-                                            {{ f.label }}
-                                        </button>
-                                    </div>
-
-                                    <div class="flex items-center gap-1.5">
-                                        <button
-                                            type="button"
-                                            @click="rotateStep(-90)"
-                                            class="rounded-lg border border-stone-300 px-2 py-1 text-xs font-semibold text-stone-700 hover:bg-stone-100"
-                                        >
-                                            ↺ 90°
-                                        </button>
-                                        <button
-                                            type="button"
-                                            @click="rotateStep(90)"
-                                            class="rounded-lg border border-stone-300 px-2 py-1 text-xs font-semibold text-stone-700 hover:bg-stone-100"
-                                        >
-                                            ↻ 90°
-                                        </button>
-                                        <button
-                                            type="button"
-                                            @click="resetCrop(cropMode)"
-                                            class="rounded-lg border border-stone-300 px-2.5 py-1 text-xs font-semibold text-stone-700 hover:bg-stone-100"
-                                        >
-                                            Reset
-                                        </button>
-                                    </div>
                                 </div>
                             </div>
 
-                            <div v-if="templates.length">
-                                <p class="text-xs font-medium text-stone-700">
-                                    Frame / Twibbon {{ guestPolicy.require_frame ? '(Required)' : '(Optional)' }}
-                                </p>
-                                <div class="mt-2 flex flex-wrap gap-2">
+                            <!-- Centered Photo Preview Stage -->
+                            <div class="relative flex flex-1 items-center justify-center overflow-hidden px-4 py-1">
+                                <div
+                                    v-if="previewUrl"
+                                    ref="cropBoxRef"
+                                    class="relative mx-auto overflow-hidden rounded-2xl bg-stone-900 shadow-2xl select-none"
+                                    :class="selectedTemplate ? 'w-full touch-none cursor-grab active:cursor-grabbing' : 'max-w-md'"
+                                    :style="selectedTemplate ? { aspectRatio: `${selectedTemplate.width || 1080} / ${selectedTemplate.height || 1080}`, maxWidth: `min(92vw, calc((100dvh - 20rem) * ${templateAspect}))` } : {}"
+                                    @pointerdown="onCropPointerDown"
+                                    @pointermove="onCropPointerMove"
+                                    @pointerup="onCropPointerEnd"
+                                    @pointercancel="onCropPointerEnd"
+                                >
+                                    <img
+                                        :src="previewUrl"
+                                        alt="Selected photo preview"
+                                        draggable="false"
+                                        @load="onPreviewLoaded"
+                                        :class="selectedTemplate ? 'visually-hidden' : 'max-h-[55dvh] w-full object-contain'"
+                                    >
+                                    <canvas
+                                        v-if="selectedTemplate"
+                                        ref="stagedCanvasRef"
+                                        class="pointer-events-none block h-full w-full"
+                                    ></canvas>
+                                    <img
+                                        v-if="selectedTemplate"
+                                        :src="selectedTemplate.overlay_url"
+                                        :alt="`${selectedTemplate.name} frame overlay`"
+                                        draggable="false"
+                                        class="pointer-events-none absolute inset-0 h-full w-full object-fill"
+                                    >
+
+                                    <span
+                                        v-if="selectedTemplate"
+                                        class="pointer-events-none absolute bottom-2.5 left-1/2 -translate-x-1/2 rounded-full bg-black/55 px-2.5 py-0.5 text-[10px] font-medium text-white/90 backdrop-blur-xs whitespace-nowrap"
+                                    >
+                                        Drag photo to adjust
+                                    </span>
+                                </div>
+                            </div>
+
+                            <!-- Compact Tabbed Controls + Upload CTA -->
+                            <div class="border-t border-white/10 bg-stone-900/95 px-4 pt-2.5 pb-[max(1rem,env(safe-area-inset-bottom))] space-y-2.5">
+                                <!-- 3 Tool Tabs -->
+                                <div class="grid grid-cols-3 gap-1.5 rounded-xl bg-black/40 p-1 text-xs font-semibold">
+                                    <button
+                                        v-if="templates.length"
+                                        type="button"
+                                        @click="editorTab = 'frame'"
+                                        class="min-h-9 rounded-lg py-1.5 transition"
+                                        :class="editorTab === 'frame' ? 'bg-amber-600 text-white' : 'text-stone-300 hover:text-white'"
+                                    >
+                                        Frame
+                                    </button>
+                                    <button
+                                        v-if="selectedTemplate"
+                                        type="button"
+                                        @click="editorTab = 'adjust'"
+                                        class="min-h-9 rounded-lg py-1.5 transition"
+                                        :class="editorTab === 'adjust' ? 'bg-amber-600 text-white' : 'text-stone-300 hover:text-white'"
+                                    >
+                                        Adjust
+                                    </button>
+                                    <button
+                                        type="button"
+                                        @click="editorTab = 'filter'"
+                                        class="min-h-9 rounded-lg py-1.5 transition"
+                                        :class="[
+                                            editorTab === 'filter' ? 'bg-amber-600 text-white' : 'text-stone-300 hover:text-white',
+                                            !templates.length ? 'col-span-3' : (!selectedTemplate ? 'col-span-2' : ''),
+                                        ]"
+                                    >
+                                        Filter &amp; Note
+                                    </button>
+                                </div>
+
+                                <!-- Tab 1: Frame Picker -->
+                                <div v-if="editorTab === 'frame' && templates.length" class="flex gap-2 overflow-x-auto py-1">
                                     <button
                                         v-if="!guestPolicy.require_frame"
                                         type="button"
                                         @click="selectedTemplateId = null"
-                                        class="min-h-9 rounded-lg border px-3 py-1 text-xs font-semibold"
-                                        :class="selectedTemplateId === null ? 'border-amber-700 bg-amber-50 text-amber-900' : 'border-stone-300 bg-white text-stone-700'"
+                                        class="min-h-9 shrink-0 rounded-full border px-3.5 py-1 text-xs font-semibold"
+                                        :class="selectedTemplateId === null ? 'border-amber-400 bg-amber-500/20 text-amber-200' : 'border-white/20 bg-white/5 text-stone-200'"
                                     >
                                         No Frame
                                     </button>
@@ -989,59 +955,104 @@ onBeforeUnmount(() => {
                                         :key="tpl.id"
                                         type="button"
                                         @click="selectedTemplateId = tpl.id"
-                                        class="min-h-9 rounded-lg border px-3 py-1 text-xs font-semibold"
-                                        :class="selectedTemplateId === tpl.id ? 'border-amber-700 bg-amber-50 text-amber-900' : 'border-stone-300 bg-white text-stone-700'"
+                                        class="min-h-9 shrink-0 rounded-full border px-3.5 py-1 text-xs font-semibold"
+                                        :class="selectedTemplateId === tpl.id ? 'border-amber-400 bg-amber-500/20 text-amber-200' : 'border-white/20 bg-white/5 text-stone-200'"
                                     >
                                         {{ tpl.name }}
                                     </button>
                                 </div>
-                            </div>
 
-                            <div>
-                                <label for="photo-caption" class="block text-xs font-medium text-stone-700">
-                                    Optional caption
-                                </label>
-                                <input
-                                    id="photo-caption"
-                                    v-model="caption"
-                                    type="text"
-                                    maxlength="280"
-                                    class="mt-1 min-h-11 w-full rounded-xl border border-stone-300 bg-white px-3 py-2 text-sm text-stone-900"
-                                >
-                            </div>
+                                <!-- Tab 2: Crop, Zoom & Rotate -->
+                                <div v-if="editorTab === 'adjust' && selectedTemplate" class="space-y-2 py-0.5">
+                                    <div class="flex items-center justify-between gap-2">
+                                        <div class="inline-flex rounded-lg bg-black/40 p-0.5 text-[11px] font-semibold">
+                                            <button
+                                                type="button"
+                                                @click="cropMode = 'cover'; cropOffsetX = 0; cropOffsetY = 0;"
+                                                class="rounded-md px-2.5 py-1"
+                                                :class="cropMode === 'cover' ? 'bg-white text-stone-950' : 'text-stone-300'"
+                                            >
+                                                Fill
+                                            </button>
+                                            <button
+                                                type="button"
+                                                @click="cropMode = 'contain'; cropOffsetX = 0; cropOffsetY = 0;"
+                                                class="rounded-md px-2.5 py-1"
+                                                :class="cropMode === 'contain' ? 'bg-white text-stone-950' : 'text-stone-300'"
+                                            >
+                                                Fit
+                                            </button>
+                                        </div>
 
-                            <div v-if="uploading" class="space-y-1">
-                                <progress :value="uploadProgress" max="100" class="w-full h-2"></progress>
-                                <p class="text-xs text-stone-600">Uploading... {{ uploadProgress }}%</p>
-                            </div>
+                                        <div class="flex items-center gap-1.5 text-[11px] font-semibold">
+                                            <button type="button" @click="rotateStep(-90)" class="rounded-lg border border-white/20 bg-white/5 px-2.5 py-1 hover:bg-white/15">↺ 90°</button>
+                                            <button type="button" @click="rotateStep(90)" class="rounded-lg border border-white/20 bg-white/5 px-2.5 py-1 hover:bg-white/15">↻ 90°</button>
+                                            <button type="button" @click="resetCrop(cropMode)" class="rounded-lg border border-white/20 bg-white/5 px-2.5 py-1 hover:bg-white/15">Reset</button>
+                                        </div>
+                                    </div>
 
-                            <div class="flex flex-wrap gap-2">
+                                    <div class="grid grid-cols-2 gap-3 text-[11px]">
+                                        <div>
+                                            <div class="flex justify-between text-stone-300">
+                                                <label for="crop-zoom-slider">Zoom</label>
+                                                <span>{{ cropZoom.toFixed(1) }}×</span>
+                                            </div>
+                                            <input id="crop-zoom-slider" v-model.number="cropZoom" type="range" min="1" max="3" step="0.05" class="mt-0.5 w-full accent-amber-500">
+                                        </div>
+                                        <div>
+                                            <div class="flex justify-between text-stone-300">
+                                                <label for="crop-rotate-slider">Rotate</label>
+                                                <span>{{ cropRotate }}°</span>
+                                            </div>
+                                            <input id="crop-rotate-slider" v-model.number="cropRotate" type="range" min="-180" max="180" step="1" class="mt-0.5 w-full accent-amber-500">
+                                        </div>
+                                    </div>
+                                </div>
+
+                                <!-- Tab 3: Filters & Optional Caption -->
+                                <div v-if="editorTab === 'filter'" class="space-y-2 py-0.5">
+                                    <div class="flex gap-1.5 overflow-x-auto">
+                                        <button
+                                            v-for="f in filterOptions"
+                                            :key="f.id"
+                                            type="button"
+                                            @click="cropFilter = f.id"
+                                            class="min-h-8 shrink-0 rounded-full border px-3 py-1 text-xs font-semibold"
+                                            :class="cropFilter === f.id ? 'border-amber-400 bg-amber-500/20 text-amber-200' : 'border-white/20 bg-white/5 text-stone-200'"
+                                        >
+                                            {{ f.label }}
+                                        </button>
+                                    </div>
+                                    <input
+                                        id="photo-caption"
+                                        v-model="caption"
+                                        type="text"
+                                        maxlength="280"
+                                        placeholder="Add an optional wish or caption..."
+                                        aria-label="Optional caption"
+                                        class="min-h-10 w-full rounded-xl border border-white/15 bg-black/40 px-3 py-2 text-sm text-white placeholder:text-stone-400"
+                                    >
+                                </div>
+
+                                <div v-if="uploading" class="space-y-1">
+                                    <progress :value="uploadProgress" max="100" class="h-1.5 w-full"></progress>
+                                    <p class="text-center text-xs text-stone-300">Uploading... {{ uploadProgress }}%</p>
+                                </div>
+
+                                <p v-if="uploadError" role="alert" class="rounded-xl bg-rose-500/20 px-3 py-2 text-xs text-rose-200">
+                                    {{ uploadError }}
+                                </p>
+
                                 <button
                                     type="button"
                                     :disabled="uploading"
                                     @click="uploadPhoto"
-                                    class="min-h-11 flex-1 rounded-xl bg-stone-900 px-4 py-2 text-sm font-semibold text-white hover:bg-stone-800 disabled:opacity-60"
+                                    class="min-h-12 w-full rounded-2xl bg-amber-500 px-5 py-3 text-base font-bold text-stone-950 hover:bg-amber-400 disabled:opacity-60"
                                 >
-                                    {{ uploadError ? 'Retry Upload' : 'Confirm & Upload Photo' }}
-                                </button>
-                                <button
-                                    type="button"
-                                    :disabled="uploading"
-                                    @click="clearPreview(); startCamera();"
-                                    class="min-h-11 rounded-xl border border-stone-300 bg-white px-4 py-2 text-sm font-semibold text-stone-700 hover:bg-stone-100"
-                                >
-                                    Retake
-                                </button>
-                                <button
-                                    type="button"
-                                    :disabled="uploading"
-                                    @click="clearPreview"
-                                    class="min-h-11 rounded-xl border border-stone-300 bg-white px-4 py-2 text-sm font-semibold text-stone-700 hover:bg-stone-100"
-                                >
-                                    Cancel
+                                    {{ uploading ? `Uploading ${uploadProgress}%...` : (uploadError ? 'Retry Upload' : 'Upload Photo') }}
                                 </button>
                             </div>
-                        </div>
+                        </dialog>
                     </div>
 
                     <div aria-live="polite" class="space-y-2">
