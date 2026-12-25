@@ -1,6 +1,6 @@
 <script setup>
 import { Head, Link, router, useForm } from '@inertiajs/vue3';
-import { onBeforeUnmount, onMounted, ref } from 'vue';
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
 
 const props = defineProps({
     event: { type: Object, required: true },
@@ -17,6 +17,79 @@ const activePhoto = ref(null);
 const lightboxRef = ref(null);
 const liveConnected = ref(false);
 let pollTimer = null;
+
+const swipeOffsetX = ref(0);
+const isSwiping = ref(false);
+let swipeStartX = 0;
+let swipeStartY = 0;
+let swipeTracking = false;
+
+const activeIndex = computed(() => {
+    if (!activePhoto.value) return -1;
+    return items.value.findIndex((p) => p.id === activePhoto.value.id);
+});
+
+function prevPhoto() {
+    if (items.value.length <= 1 || activeIndex.value < 0) return;
+    const prevIdx = (activeIndex.value - 1 + items.value.length) % items.value.length;
+    activePhoto.value = items.value[prevIdx];
+    swipeOffsetX.value = 0;
+}
+
+function nextPhoto() {
+    if (items.value.length <= 1 || activeIndex.value < 0) return;
+    const nextIdx = (activeIndex.value + 1) % items.value.length;
+    activePhoto.value = items.value[nextIdx];
+    swipeOffsetX.value = 0;
+}
+
+function onLightboxTouchStart(e) {
+    if (items.value.length <= 1 || e.touches.length !== 1) return;
+    swipeStartX = e.touches[0].clientX;
+    swipeStartY = e.touches[0].clientY;
+    swipeTracking = true;
+    isSwiping.value = false;
+    swipeOffsetX.value = 0;
+}
+
+function onLightboxTouchMove(e) {
+    if (!swipeTracking || e.touches.length !== 1) return;
+    const dx = e.touches[0].clientX - swipeStartX;
+    const dy = e.touches[0].clientY - swipeStartY;
+
+    if (!isSwiping.value && Math.abs(dx) > 10 && Math.abs(dx) > Math.abs(dy)) {
+        isSwiping.value = true;
+    }
+
+    if (isSwiping.value) {
+        swipeOffsetX.value = Math.max(-140, Math.min(140, dx));
+    }
+}
+
+function onLightboxTouchEnd() {
+    if (!swipeTracking) return;
+    swipeTracking = false;
+    if (isSwiping.value) {
+        if (swipeOffsetX.value <= -45) {
+            nextPhoto();
+        } else if (swipeOffsetX.value >= 45) {
+            prevPhoto();
+        }
+    }
+    isSwiping.value = false;
+    swipeOffsetX.value = 0;
+}
+
+function onLightboxKeyDown(e) {
+    if (!activePhoto.value) return;
+    if (e.key === 'ArrowRight') {
+        e.preventDefault();
+        nextPhoto();
+    } else if (e.key === 'ArrowLeft') {
+        e.preventDefault();
+        prevPhoto();
+    }
+}
 
 const pinForm = useForm({
     access_pin: '',
@@ -87,6 +160,8 @@ async function pollFeed() {
 }
 
 onMounted(() => {
+    window.addEventListener('keydown', onLightboxKeyDown);
+
     if (!props.policy.live_gallery_enabled || props.policy.requires_pin_unlock) {
         return;
     }
@@ -109,6 +184,7 @@ onMounted(() => {
 });
 
 onBeforeUnmount(() => {
+    window.removeEventListener('keydown', onLightboxKeyDown);
     if (pollTimer) {
         clearInterval(pollTimer);
     }
@@ -272,18 +348,27 @@ onBeforeUnmount(() => {
         <dialog
             ref="lightboxRef"
             aria-labelledby="lightbox-guest-name"
-            class="m-auto max-w-3xl rounded-2xl border border-stone-200 bg-white p-0 shadow-2xl backdrop:bg-black/75"
+            class="m-auto w-[94vw] max-w-3xl rounded-2xl border border-stone-200 bg-white p-0 shadow-2xl backdrop:bg-black/80"
             @click.self="closeLightbox"
+            @close="activePhoto = null; swipeOffsetX = 0"
         >
             <div v-if="activePhoto" class="flex flex-col">
-                <div class="flex items-center justify-between border-b border-stone-200 px-4 py-3">
-                    <div>
-                        <h2 id="lightbox-guest-name" class="text-sm font-semibold text-stone-900">
-                            {{ activePhoto.guest_name }}
-                        </h2>
+                <div class="flex items-center justify-between gap-2 border-b border-stone-200 px-4 py-3">
+                    <div class="min-w-0">
+                        <div class="flex items-center gap-2">
+                            <h2 id="lightbox-guest-name" class="truncate text-sm font-semibold text-stone-900">
+                                {{ activePhoto.guest_name }}
+                            </h2>
+                            <span
+                                v-if="items.length > 1 && activeIndex >= 0"
+                                class="shrink-0 rounded-full bg-stone-100 px-2 py-0.5 text-[11px] font-medium text-stone-600"
+                            >
+                                {{ activeIndex + 1 }} / {{ items.length }}
+                            </span>
+                        </div>
                         <p v-if="activePhoto.captured_at" class="text-xs text-stone-500">{{ activePhoto.captured_at }}</p>
                     </div>
-                    <div class="flex items-center gap-2">
+                    <div class="flex shrink-0 items-center gap-2">
                         <a
                             v-if="activePhoto.download_url"
                             :href="activePhoto.download_url"
@@ -300,12 +385,67 @@ onBeforeUnmount(() => {
                         </button>
                     </div>
                 </div>
-                <img
-                    :src="activePhoto.view_url"
-                    :alt="`Full photo by ${activePhoto.guest_name}`"
-                    class="max-h-[75vh] w-full object-contain bg-stone-950"
+
+                <div
+                    class="relative overflow-hidden bg-stone-950 select-none touch-pan-y"
+                    @touchstart.passive="onLightboxTouchStart"
+                    @touchmove.passive="onLightboxTouchMove"
+                    @touchend="onLightboxTouchEnd"
+                    @touchcancel="onLightboxTouchEnd"
                 >
-                <p v-if="activePhoto.caption" class="px-4 py-3 text-sm text-stone-700">{{ activePhoto.caption }}</p>
+                    <img
+                        :key="activePhoto.id"
+                        :src="activePhoto.view_url"
+                        :alt="`Full photo by ${activePhoto.guest_name}`"
+                        draggable="false"
+                        class="max-h-[75vh] w-full object-contain bg-stone-950"
+                        :class="isSwiping ? '' : 'transition-transform duration-200 ease-out'"
+                        :style="{ transform: `translateX(${swipeOffsetX}px)` }"
+                    >
+
+                    <button
+                        v-if="items.length > 1"
+                        type="button"
+                        aria-label="Previous photo"
+                        @click.stop="prevPhoto"
+                        class="absolute left-2 top-1/2 -translate-y-1/2 flex h-10 w-10 items-center justify-center rounded-full bg-black/55 text-xl font-semibold text-white backdrop-blur-xs hover:bg-black/80"
+                    >
+                        ‹
+                    </button>
+                    <button
+                        v-if="items.length > 1"
+                        type="button"
+                        aria-label="Next photo"
+                        @click.stop="nextPhoto"
+                        class="absolute right-2 top-1/2 -translate-y-1/2 flex h-10 w-10 items-center justify-center rounded-full bg-black/55 text-xl font-semibold text-white backdrop-blur-xs hover:bg-black/80"
+                    >
+                        ›
+                    </button>
+                </div>
+
+                <div
+                    v-if="activePhoto.caption || items.length > 1"
+                    class="flex flex-wrap items-center justify-between gap-2 px-4 py-2.5 text-xs text-stone-600"
+                >
+                    <p v-if="activePhoto.caption" class="text-sm text-stone-800">{{ activePhoto.caption }}</p>
+                    <span v-else class="text-[11px] text-stone-400">Swipe left / right or use arrows to browse</span>
+                    <div v-if="items.length > 1" class="flex items-center gap-1.5 ml-auto">
+                        <button
+                            type="button"
+                            @click="prevPhoto"
+                            class="min-h-8 rounded-lg border border-stone-300 px-2.5 py-1 text-xs font-semibold text-stone-700 hover:bg-stone-100"
+                        >
+                            ← Prev
+                        </button>
+                        <button
+                            type="button"
+                            @click="nextPhoto"
+                            class="min-h-8 rounded-lg border border-stone-300 px-2.5 py-1 text-xs font-semibold text-stone-700 hover:bg-stone-100"
+                        >
+                            Next →
+                        </button>
+                    </div>
+                </div>
             </div>
         </dialog>
 
