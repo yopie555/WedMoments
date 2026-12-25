@@ -9,8 +9,9 @@ const tenants = computed(() => page.props.tenants ?? []);
 const flash = computed(() => page.props.flash ?? {});
 
 function switchTenant(event) {
-    const tenantId = Number(event.target.value);
-    if (!tenantId || tenantId === activeTenant.value?.id) {
+    const raw = event.target.value;
+    const tenantId = raw === '' ? null : Number(raw);
+    if (tenantId === (activeTenant.value?.id ?? null)) {
         return;
     }
 
@@ -52,7 +53,7 @@ function logout() {
                             Dashboard
                         </Link>
                         <Link
-                            v-if="activeTenant"
+                            v-if="activeTenant || user.is_super_admin"
                             href="/events"
                             class="rounded-md px-2.5 py-2 text-stone-700 hover:bg-stone-100 hover:text-stone-950"
                         >
@@ -83,7 +84,7 @@ function logout() {
 
                 <div class="flex items-center gap-3">
                     <template v-if="user">
-                        <div v-if="tenants.length > 1" class="flex items-center gap-2">
+                        <div v-if="tenants.length > 1 || (user.is_super_admin && tenants.length > 0)" class="flex items-center gap-2">
                             <label for="tenant-switcher" class="visually-hidden">Switch workspace</label>
                             <select
                                 id="tenant-switcher"
@@ -91,6 +92,9 @@ function logout() {
                                 @change="switchTenant"
                                 class="min-h-11 rounded-lg border border-stone-300 bg-white px-3 py-1.5 text-sm text-stone-800"
                             >
+                                <option v-if="user.is_super_admin" value="">
+                                    All Workspaces (Admin)
+                                </option>
                                 <option v-for="t in tenants" :key="t.id" :value="t.id">
                                     {{ t.name }}
                                 </option>

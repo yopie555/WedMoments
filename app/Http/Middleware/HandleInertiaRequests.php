@@ -2,6 +2,7 @@
 
 namespace App\Http\Middleware;
 
+use App\Models\Tenant;
 use App\Services\TenantContext;
 use Illuminate\Http\Request;
 use Inertia\Middleware;
@@ -53,16 +54,27 @@ class HandleInertiaRequests extends Middleware
                 'default_timezone' => $activeTenant->default_timezone,
                 'role' => $user?->roleInTenant($activeTenant)?->value,
             ] : null,
-            'tenants' => $user ? fn () => $user->tenants()
-                ->where('tenants.status', 'active')
-                ->orderBy('tenants.name')
-                ->get(['tenants.id', 'tenants.name', 'tenants.slug'])
-                ->map(fn ($tenant) => [
-                    'id' => $tenant->getKey(),
-                    'name' => $tenant->name,
-                    'slug' => $tenant->slug,
-                    'role' => $tenant->pivot?->role?->value ?? $tenant->pivot?->role,
-                ]) : [],
+            'tenants' => $user ? fn () => ($user->isSuperAdmin()
+                ? Tenant::query()
+                    ->where('status', 'active')
+                    ->orderBy('name')
+                    ->get(['id', 'name', 'slug'])
+                    ->map(fn ($tenant) => [
+                        'id' => $tenant->getKey(),
+                        'name' => $tenant->name,
+                        'slug' => $tenant->slug,
+                        'role' => 'super_admin',
+                    ])
+                : $user->tenants()
+                    ->where('tenants.status', 'active')
+                    ->orderBy('tenants.name')
+                    ->get(['tenants.id', 'tenants.name', 'tenants.slug'])
+                    ->map(fn ($tenant) => [
+                        'id' => $tenant->getKey(),
+                        'name' => $tenant->name,
+                        'slug' => $tenant->slug,
+                        'role' => $tenant->pivot?->role?->value ?? $tenant->pivot?->role,
+                    ])) : [],
             'flash' => [
                 'status' => fn () => $request->session()->get('status'),
                 'error' => fn () => $request->session()->get('error'),

@@ -84,6 +84,10 @@ function confirmOrder(order) {
     router.post(`/admin/credit-orders/${order.id}/confirm`, {}, { preserveScroll: true });
 }
 
+function enterWorkspace(tenant) {
+    router.post('/tenants/switch', { tenant_id: tenant.id, redirect_to: 'events' });
+}
+
 function changeStatus(tenant, event) {
     router.patch(`/admin/tenants/${tenant.id}/status`, { status: event.target.value }, { preserveScroll: true });
 }
@@ -530,7 +534,7 @@ async function copyInviteUrl(invitation) {
                             <th scope="col" class="py-2 pr-4">Owner</th>
                             <th scope="col" class="py-2 pr-4">Event Credits</th>
                             <th scope="col" class="py-2 pr-4">Tier</th>
-                            <th scope="col" class="py-2 pr-4">Events / Members</th>
+                            <th scope="col" class="py-2 pr-4">Events / Inspect</th>
                             <th scope="col" class="py-2">Status</th>
                         </tr>
                     </thead>
@@ -593,7 +597,23 @@ async function copyInviteUrl(invitation) {
                                 </select>
                             </td>
                             <td class="py-3 pr-4 text-stone-700">
-                                {{ tenant.events_count }} events · {{ tenant.members_count }} members
+                                <div class="text-xs text-stone-600">{{ tenant.events_count }} events · {{ tenant.members_count }} members</div>
+                                <div class="mt-1 flex flex-wrap gap-1.5">
+                                    <a
+                                        :href="`/events?tenant_id=${tenant.id}`"
+                                        class="rounded-md border border-stone-300 bg-white px-2 py-0.5 text-[11px] font-semibold text-stone-800 hover:bg-stone-100"
+                                    >
+                                        View Events &amp; Photos
+                                    </a>
+                                    <button
+                                        v-if="tenant.status === 'active'"
+                                        type="button"
+                                        @click="enterWorkspace(tenant)"
+                                        class="rounded-md bg-stone-900 px-2 py-0.5 text-[11px] font-semibold text-white hover:bg-stone-800"
+                                    >
+                                        Open Workspace
+                                    </button>
+                                </div>
                             </td>
                             <td class="py-3">
                                 <label :for="`status-${tenant.id}`" class="visually-hidden">Status for {{ tenant.name }}</label>

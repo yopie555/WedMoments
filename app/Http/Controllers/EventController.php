@@ -8,6 +8,7 @@ use App\Enums\ModerationMode;
 use App\Http\Requests\Events\StoreEventRequest;
 use App\Http\Requests\Events\UpdateEventRequest;
 use App\Models\Event;
+use App\Models\Tenant;
 use App\Services\EventService;
 use App\Services\QrCodeService;
 use App\Services\TenantContext;
@@ -30,34 +31,55 @@ class EventController extends Controller
 
     public function index(Request $request): Response
     {
+        $user = $request->user();
         $tenant = $this->tenantContext->get();
-        abort_if($tenant === null, 403);
+        $isPlatformView = $tenant === null && ($user?->isSuperAdmin() ?? false);
 
-        Gate::authorize('viewAny', [Event::class, $tenant]);
+        abort_if($tenant === null && ! $isPlatformView, 403);
 
-        $events = $tenant->events()
-            ->with(['setting', 'primaryQrCode'])
+        if ($tenant !== null) {
+            Gate::authorize('viewAny', [Event::class, $tenant]);
+        }
+
+        $filterTenantId = $request->filled('tenant_id') ? (int) $request->query('tenant_id') : null;
+
+        $eventsQuery = $isPlatformView
+            ? Event::query()->when($filterTenantId !== null, fn ($q) => $q->where('tenant_id', $filterTenantId))
+            : $tenant->events();
+
+        $events = $eventsQuery
+            ->with(['tenant:id,name,city', 'setting', 'primaryQrCode'])
+            ->withCount(['photos as photos_count' => fn ($q) => $q->where('status', '!=', 'deleted')])
             ->latest('id')
             ->paginate(12)
+            ->withQueryString()
             ->through(fn (Event $event) => [
                 'id' => $event->getKey(),
                 'title' => $event->title,
                 'slug' => $event->slug,
                 'subtitle' => $event->subtitle,
                 'venue_name' => $event->venue_name,
+                'city' => $event->city ?? $event->tenant?->city,
+                'tenant_name' => $event->tenant?->name,
                 'event_date' => $event->event_date?->toDateString(),
                 'timezone' => $event->timezone,
                 'status' => $event->status->value,
                 'status_label' => $event->status->label(),
                 'public_url' => route('events.public.show', $event->slug),
                 'qr_scan_count' => $event->primaryQrCode?->scan_count ?? 0,
+                'photos_count' => $event->photos_count ?? 0,
                 'photo_limit_per_session' => $event->setting?->photo_limit_per_session ?? 10,
                 'gallery_visibility' => $event->setting?->gallery_visibility->value ?? GalleryVisibility::Public->value,
             ]);
 
         return Inertia::render('Events/Index', [
             'events' => $events,
-            'canCreate' => Gate::allows('create', [Event::class, $tenant]),
+            'canCreate' => $tenant !== null && Gate::allows('create', [Event::class, $tenant]),
+            'isPlatformView' => $isPlatformView,
+            'workspaces' => $isPlatformView
+                ? Tenant::query()->orderBy('name')->get(['id', 'name'])
+                : [],
+            'filterTenantId' => $filterTenantId,
         ]);
     }
 

@@ -296,4 +296,57 @@ class PlanAndAdminTest extends TestCase
         $this->assertSame('paid', $autoOrder->fresh()->status);
         $this->assertSame(6, $tenant->fresh()->event_credits);
     }
+
+    public function test_super_admin_can_browse_all_owner_events_photos_and_switch_workspace(): void
+    {
+        Storage::fake('local');
+
+        $owner = User::factory()->create();
+        $tenant = app(TenantProvisioningService::class)->createForOwner($owner, 'Inspected Studio', PlanCode::Starter, initialCredits: 1);
+        $event = app(EventService::class)->create($tenant, $owner, [
+            'title' => 'Inspected Wedding',
+            'slug' => 'inspected-wedding',
+            'status' => EventStatus::Active->value,
+        ]);
+
+        $start = $this->postJson("/e/{$event->slug}/sessions", ['guest_name' => 'Tamu', 'consent' => true])->assertCreated();
+        $token = $start->getCookie(app(GuestSessionService::class)->cookieNameForEvent($event))->getValue();
+        $this->withHeader('X-Guest-Session-Token', $token)
+            ->postJson("/e/{$event->slug}/uploads", [
+                'photo' => UploadedFile::fake()->image('inspected.jpg', 400, 400),
+                'idempotency_key' => 'insp-1',
+            ])->assertCreated();
+
+        $admin = User::factory()->superAdmin()->create();
+
+        // Admin can browse /events across all tenants without selecting activeTenant first
+        $this->actingAs($admin)
+            ->get('/events')
+            ->assertOk()
+            ->assertInertia(fn ($page) => $page
+                ->component('Events/Index')
+                ->where('isPlatformView', true)
+                ->has('events.data', 1)
+                ->where('events.data.0.title', 'Inspected Wedding')
+                ->where('events.data.0.photos_count', 1)
+            );
+
+        // Admin can view the owner's moderation gallery & photos directly
+        $this->actingAs($admin)
+            ->get("/events/{$event->getKey()}/gallery")
+            ->assertOk()
+            ->assertInertia(fn ($page) => $page
+                ->component('Events/Gallery')
+                ->has('photos.data', 1)
+            );
+
+        // Admin can enter workspace and exit back to Platform Overview
+        $this->actingAs($admin)
+            ->post('/tenants/switch', ['tenant_id' => $tenant->getKey(), 'redirect_to' => 'events'])
+            ->assertRedirect('/events');
+
+        $this->actingAs($admin)
+            ->post('/tenants/switch', ['tenant_id' => null])
+            ->assertRedirect('/dashboard');
+    }
 }

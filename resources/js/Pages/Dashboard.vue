@@ -233,9 +233,17 @@ function formatIdr(amount) {
                                 {{ item.event_date || 'Date TBD' }} · {{ item.timezone }}
                             </p>
                         </div>
-                        <span class="shrink-0 rounded-full bg-stone-100 px-2.5 py-1 text-xs font-medium text-stone-700">
-                            {{ item.status_label }}
-                        </span>
+                        <div class="flex shrink-0 items-center gap-2">
+                            <Link
+                                :href="`/events/${item.id}/gallery`"
+                                class="rounded-full bg-amber-100 px-2.5 py-1 text-xs font-semibold text-amber-900 hover:bg-amber-200"
+                            >
+                                Photos
+                            </Link>
+                            <span class="rounded-full bg-stone-100 px-2.5 py-1 text-xs font-medium text-stone-700">
+                                {{ item.status_label }}
+                            </span>
+                        </div>
                     </li>
                 </ul>
                 <p v-else class="mt-3 text-sm text-stone-500">
