@@ -218,4 +218,66 @@ class GalleryAndModerationTest extends TestCase
                 ->where('photos.data.1.guest_session_id', fn ($id) => in_array($id, [$s1->getKey(), $s2->getKey()], true))
             );
     }
+
+    public function test_deleting_photos_restores_guest_session_quota_and_reclaims_storage(): void
+    {
+        Storage::fake('local');
+
+        $owner = User::factory()->create();
+        $tenant = app(TenantProvisioningService::class)->createForOwner($owner, 'Quota Refund Host');
+        $event = app(EventService::class)->create($tenant, $owner, [
+            'title' => 'Refund Quota Event',
+            'slug' => 'refund-quota-event',
+            'photo_limit_per_session' => 2,
+            'status' => EventStatus::Active->value,
+        ]);
+
+        $start = $this->postJson("/e/{$event->slug}/sessions", ['guest_name' => 'Ado', 'consent' => true])->assertCreated();
+        $token = $start->getCookie(app(GuestSessionService::class)->cookieNameForEvent($event))->getValue();
+
+        $up1 = $this->withHeader('X-Guest-Session-Token', $token)
+            ->postJson("/e/{$event->slug}/uploads", [
+                'photo' => UploadedFile::fake()->image('a1.jpg', 400, 400),
+                'idempotency_key' => 'ref-1',
+            ])->assertCreated();
+
+        $up2 = $this->withHeader('X-Guest-Session-Token', $token)
+            ->postJson("/e/{$event->slug}/uploads", [
+                'photo' => UploadedFile::fake()->image('a2.jpg', 400, 400),
+                'idempotency_key' => 'ref-2',
+            ])->assertCreated();
+
+        $session = GuestSession::query()->findOrFail($start->json('session.id'));
+        $this->assertSame(2, $session->photo_count);
+        $this->assertSame('exhausted', $session->status->value);
+
+        // Delete 1 photo -> quota becomes 1/2 and session returns to active
+        $this->actingAs($owner)
+            ->patch("/events/{$event->getKey()}/photos/{$up1->json('photo.id')}/moderate", [
+                'status' => PhotoStatus::Deleted->value,
+            ])->assertRedirect();
+
+        $session->refresh();
+        $this->assertSame(1, $session->photo_count);
+        $this->assertSame('active', $session->status->value);
+
+        // Delete remaining photo -> quota becomes 0/2 and storage objects are cleaned up
+        $this->actingAs($owner)
+            ->patch("/events/{$event->getKey()}/photos/{$up2->json('photo.id')}/moderate", [
+                'status' => PhotoStatus::Deleted->value,
+            ])->assertRedirect();
+
+        $session->refresh();
+        $this->assertSame(0, $session->photo_count);
+        $this->assertSame(0, $event->storageObjects()->count());
+
+        // Guest can upload again cleanly
+        $this->withHeader('X-Guest-Session-Token', $token)
+            ->postJson("/e/{$event->slug}/uploads", [
+                'photo' => UploadedFile::fake()->image('a3.jpg', 400, 400),
+                'idempotency_key' => 'ref-3',
+            ])->assertCreated();
+
+        $this->assertSame(1, $session->fresh()->photo_count);
+    }
 }
